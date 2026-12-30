@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <!-- Small rounded translucent wings tucked softly behind the bee -->
+  <ellipse cx="20.5" cy="24" rx="10.5" ry="7.2" transform="rotate(-24 20.5 24)" fill="#FFFDF6" stroke="#DDAF43" stroke-width="2" />
+  <ellipse cx="43.5" cy="24" rx="10.5" ry="7.2" transform="rotate(24 43.5 24)" fill="#FFFDF6" stroke="#DDAF43" stroke-width="2" />
+
+  <!-- Cute rounded antennae -->
+  <path d="M26.5 17.5C25.2 12.2 22.8 10.6 21.2 11.2" stroke="#3D3222" stroke-width="2.2" stroke-linecap="round" />
+  <circle cx="20.8" cy="11.4" r="2.2" fill="#DDAF43" />
+  <path d="M37.5 17.5C38.8 12.2 41.2 10.6 42.8 11.2" stroke="#3D3222" stroke-width="2.2" stroke-linecap="round" />
+  <circle cx="43.2" cy="11.4" r="2.2" fill="#DDAF43" />
+
+  <!-- Tiny rounded bee body -->
+  <ellipse cx="32" cy="36.5" rx="18.5" ry="18" fill="url(#beeBody)" stroke="#3D3222" stroke-width="2.2" />
+
+  <!-- Soft honey-yellow top sheen -->
+  <ellipse cx="32" cy="25.5" rx="9.5" ry="4.5" fill="#FFF2C2" opacity="0.55" />
+
+  <!-- Soft dark brown stripes on lower body -->
+  <path d="M15.2 40.5C21 43 43 43 48.8 40.5" stroke="#3D3222" stroke-width="4.8" stroke-linecap="round" />
+  <path d="M19 47.6C24.2 49.4 39.8 49.4 45 47.6" stroke="#3D3222" stroke-width="4.4" stroke-linecap="round" />
+
+  <!-- Two cute, clearly visible eyes with friendly sparkle -->
+  <circle cx="25.5" cy="30.5" r="2.8" fill="#29271F" />
+  <circle cx="26.5" cy="29.4" r="1" fill="#FFFFFF" />
+  <circle cx="38.5" cy="30.5" r="2.8" fill="#29271F" />
+  <circle cx="39.5" cy="29.4" r="1" fill="#FFFFFF" />
+
+  <!-- Subtle warm rosy cheeks -->
+  <ellipse cx="20.4" cy="34.2" rx="2.9" ry="1.6" fill="#E38E6B" opacity="0.45" />
+  <ellipse cx="43.6" cy="34.2" rx="2.9" ry="1.6" fill="#E38E6B" opacity="0.45" />
+
+  <!-- Tiny friendly smile -->
+  <path d="M28.6 34.4C30.3 36.6 33.7 36.6 35.4 34.4" stroke="#29271F" stroke-width="2.1" stroke-linecap="round" />
+
+  <defs>
+    <radialGradient id="beeBody" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(27 24) rotate(65) scale(34)">
+      <stop stop-color="#FCE59B" />
+      <stop offset="0.52" stop-color="#F0C85E" />
+      <stop offset="1" stop-color="#DDAF43" />
+    </radialGradient>
+  </defs>
+</svg>

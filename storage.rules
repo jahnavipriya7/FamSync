@@ -1,0 +1,22 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function belongsToFamily(familyId) {
+      return isAuthenticated() &&
+        familyId in firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.familyIds;
+    }
+
+    // Strict family-isolated file storage with 15 MB per-file cap
+    match /families/{familyId}/{allPaths=**} {
+      allow read: if belongsToFamily(familyId);
+      allow write: if belongsToFamily(familyId)
+        && request.resource.size < 15 * 1024 * 1024;
+      allow delete: if belongsToFamily(familyId);
+    }
+  }
+}

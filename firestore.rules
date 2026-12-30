@@ -1,0 +1,80 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isFamilyMember(familyId) {
+      return isAuthenticated() && familyId in userDoc().familyIds;
+    }
+
+    function isFamilyAdmin(familyId) {
+      return isFamilyMember(familyId) &&
+        get(/databases/$(database)/documents/families/$(familyId)).data.primaryAdminUserId == request.auth.uid;
+    }
+
+    // Users can only read/write their own account profile
+    match /users/{userId} {
+      allow read, create, update: if isOwner(userId);
+      allow delete: if false;
+    }
+
+    // Families: strict isolation between unrelated households
+    match /families/{familyId} {
+      // Allow members to read their own family workspace
+      allow read: if isFamilyMember(familyId);
+
+      // Authenticated users can create a family where they are the primary admin
+      allow create: if isAuthenticated()
+        && request.resource.data.primaryAdminUserId == request.auth.uid;
+
+      // Only family members can update; only current primary admin can change primaryAdminUserId
+      allow update: if isFamilyMember(familyId)
+        && (
+          request.resource.data.primaryAdminUserId == resource.data.primaryAdminUserId
+          || resource.data.primaryAdminUserId == request.auth.uid
+        );
+      allow delete: if isFamilyAdmin(familyId);
+
+      // Subcollections for normalized future scaling (strictly family-isolated)
+      match /finance/{docId} {
+        allow read, write: if isFamilyMember(familyId);
+      }
+
+      match /medical/{docId} {
+        allow read, write: if isFamilyMember(familyId);
+      }
+
+      match /documents/{docId} {
+        allow read, write: if isFamilyMember(familyId);
+      }
+
+      match /events/{docId} {
+        allow read, write: if isFamilyMember(familyId);
+      }
+
+      match /tasks/{docId} {
+        allow read, write: if isFamilyMember(familyId);
+      }
+
+      match /shopping/{docId} {
+        allow read, write: if isFamilyMember(familyId);
+      }
+
+      match /memories/{docId} {
+        allow read, write: if isFamilyMember(familyId);
+      }
+    }
+  }
+}

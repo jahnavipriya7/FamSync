@@ -2,40 +2,220 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  /* Light Mode — Warm Honey Cream (Apple / Opal inspired) */
+  --bg: #FFFDF6;
+  --bg-secondary: #FFF9EC;
+  --surface: #FFFFFF;
+  --elevated: #FFFFFF;
+  --subtle: #FFF9EC;
+  --hover: #F7EFDA;
+  --line: #EEE7D7;
+  --ink: #29271F;
+  --muted: #777366;
+  --faint: #9D988A;
+  --accent: #DDAF43;
+  --accent-secondary: #F3D98E;
+  --accent-soft: #FBF1D1;
+  --accent-text: #29271F;
+  --blue-accent: #5C7796;
+  --blue-soft: #F1F5F8;
+  --amber-accent: #B47E1E;
+  --amber-soft: #FCF3D9;
+  --danger: #B84A40;
+  --danger-soft: #FBEDEB;
+  --bee-glow: rgba(243, 217, 142, 0.45);
+}
+
+.dark {
+  /* Dark Mode — Sophisticated Warm Charcoal */
+  --bg: #24221D;
+  --bg-secondary: #2B2922;
+  --surface: #302E26;
+  --elevated: #36342B;
+  --subtle: #2B2922;
+  --hover: #3B382F;
+  --line: #484438;
+  --ink: #F7F3E9;
+  --muted: #B9B3A5;
+  --faint: #8D8779;
+  --accent: #E5BD61;
+  --accent-secondary: #C9A34B;
+  --accent-soft: rgba(229, 189, 97, 0.16);
+  --accent-text: #24221D;
+  --blue-accent: #8FA9C7;
+  --blue-soft: rgba(143, 169, 199, 0.16);
+  --amber-accent: #E5BD61;
+  --amber-soft: rgba(229, 189, 97, 0.18);
+  --danger: #E3786D;
+  --danger-soft: rgba(227, 120, 109, 0.16);
+  --bee-glow: rgba(229, 189, 97, 0.36);
+}
+
+/* Subtle mature accent shift for member/child profiles */
+.role-child {
+  --accent: #5C7796;
+  --accent-soft: #F1F5F8;
+  --accent-text: #FFFFFF;
+}
+
+.dark.role-child,
+.dark .role-child {
+  --accent: #8FA9C7;
+  --accent-soft: rgba(143, 169, 199, 0.18);
+  --accent-text: #1D2229;
+}
+
 @layer base {
   html {
-    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    scroll-behavior: smooth;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', system-ui, sans-serif;
+    background-color: var(--bg);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   }
 
   body {
-    background-color: #fdf4f0;
-    @apply text-slate-900;
+    background-color: var(--bg);
+    color: var(--ink);
     min-height: 100vh;
   }
 
-  /* Telugu font support */
-  .font-telugu {
-    font-family: 'Noto Sans Telugu', 'Plus Jakarta Sans', sans-serif;
+  button,
+  input,
+  select,
+  textarea {
+    transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+    transition-duration: 160ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  a:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
+    outline-offset: 2px;
   }
 }
 
-/* Custom accessible focus states */
-button:focus-visible,
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible,
-a:focus-visible {
-  @apply outline-none ring-2 ring-brand-600 ring-offset-2;
+@keyframes subtleFade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
-/* Pulse animation for loading skeletons */
-@keyframes shimmer {
-  0% { opacity: 0.5; }
-  50% { opacity: 1; }
-  100% { opacity: 0.5; }
+@keyframes micPulseRing {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.48);
+    opacity: 0;
+  }
 }
 
-.animate-shimmer {
-  animation: shimmer 1.5s infinite ease-in-out;
+@keyframes beeWingL {
+  0%, 100% {
+    transform: rotate(-24deg) scaleY(1);
+  }
+  50% {
+    transform: rotate(-38deg) scaleY(0.76);
+  }
+}
+
+@keyframes beeWingR {
+  0%, 100% {
+    transform: rotate(24deg) scaleY(1);
+  }
+  50% {
+    transform: rotate(38deg) scaleY(0.76);
+  }
+}
+
+@keyframes beeBob {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-3.5px);
+  }
+}
+
+@keyframes beeAmbientFloat {
+  0%, 100% {
+    transform: translate(0px, 0px) rotate(-3deg);
+  }
+  33% {
+    transform: translate(-10px, 12px) rotate(2deg);
+  }
+  66% {
+    transform: translate(-4px, -10px) rotate(-1deg);
+  }
+}
+
+.animate-subtle {
+  animation: subtleFade 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-mic-ring {
+  animation: micPulseRing 1.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.animate-bee-wing-l {
+  transform-box: fill-box;
+  transform-origin: right bottom;
+  animation: beeWingL 0.16s ease-in-out infinite;
+}
+
+.animate-bee-wing-r {
+  transform-box: fill-box;
+  transform-origin: left bottom;
+  animation: beeWingR 0.16s ease-in-out infinite;
+}
+
+.animate-bee-bob {
+  animation: beeBob 3s ease-in-out infinite;
+}
+
+.animate-bee-ambient {
+  animation: beeAmbientFloat 12s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-subtle,
+  .animate-mic-ring,
+  .animate-bee-wing-l,
+  .animate-bee-wing-r,
+  .animate-bee-bob,
+  .animate-bee-ambient {
+    animation: none;
+  }
+}
+
+/* Smooth hairline scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--accent-secondary);
 }

@@ -1,73 +1,77 @@
 # FamSync
 
-**Share the work. Share the wisdom.**
+**Everything Your Family Needs, In Sync.**
 
-A simple web app that helps middle class families in Visakhapatnam share housework fairly and pass practical knowledge from elders to the younger generation.
-
-Team: **J&Anni**
+A minimalist, intelligent, privacy-first shared digital family ecosystem built with React, TypeScript, Tailwind CSS, Express, and optional Firebase (Auth, Firestore, Storage) + server-side Google Gemini AI.
 
 ---
 
-## The Problem
+## Product Architecture
 
-- Women carry most household work, and it often goes unnoticed. Urban women spend **289 min/day** on unpaid domestic work vs **88 min** for men ([MoSPI Time Use Survey 2024](https://www.mospi.gov.in/sites/default/files/publication_reports/TUS_Factsheet_25022025.pdf)).
-- Elders' practical knowledge (cooking, repairs, budgeting) is never passed on to the younger generation.
-- Chore apps target flatmates, not families, and none connect housework with learning.
+The **shared family calendar** is the default authenticated home screen. Every other module connects back to it:
 
-## Features
-
-| Feature | What it does |
+| Module | What it does |
 |---|---|
-| **Task Board** | Weekly chores with minutes. A bar chart shows each person's load. AI suggests a fair split. |
-| **Thank-You Wall** | Log invisible work and let the family say thank you. |
-| **Ask an Elder** | Ask a family member directly ("Anna asks Nani: teach me rasam"). Completed sessions are saved in a Family Skill Book. |
-| **Weekend Game** | AI quiz. The loser takes over one chore from a woman of the house. A Relief Counter shows minutes saved. |
+| **Calendar (Home)** | Month, week, day, and agenda views; member, personal & shared filters; private & busy-only event privacy; recurring events; conflict detection against timetables; birthdays & anniversaries; RSVP; customizable side widgets. |
+| **Tasks** | Personal to-dos, parent/admin-assigned tasks with comments, and claimable shared household tasks. Due dates appear on the calendar. |
+| **Timetable & Academics** | Weekly recurring school/college/work/coaching/gym schedules plus exams, assignments, holidays, and PTMs synced to the calendar. |
+| **Memories** | Shared & private photo albums, **On This Day** automatic resurfacing, and auto-advancing trip slideshows. |
+| **Connect & Safety** | Voluntary availability status with expected return time, permission-based location sharing (pause/stop anytime), pickup & help requests synced to the calendar, emergency info cards, emergency contacts, and SOS incident workflow. |
+| **Finances & Subscriptions** | Monthly budgets, category breakdown bars, expenses/income with receipts, savings goals, bill due tracking, and recurring subscription manager with monthly/annual projections. |
+| **Document Vault** | Categorized family records, search, expiry reminders, role-based access, access history audit log, and password reauthentication before opening sensitive files. |
+| **Announcements & Polls** | Pinned household updates with read acknowledgements and expiration dates; family voting polls whose winning option converts directly into a calendar event. |
+| **FamBee** | Permission-aware AI companion using server-side Gemini 2.5 Flash (with grounded local fallback). Always asks confirmation before creating events, tasks, or expenses. |
+| **Settings** | Light / Dark / System theme (no flash), member management, invite code, granular privacy/permission toggles, notification preferences, JSON backup export, and password-reauthenticated **primary administrator transfer**. |
 
-Also included: English / Telugu toggle, sample Vizag family data (labelled "Sample"), and a "Clear my data" button.
+## Privacy & Security
 
-## AI Feature (Gemini)
+- **Family isolation**: workspaces are isolated by `familyId` in both local storage and Firestore/Storage security rules (`firestore.rules`, `storage.rules`).
+- **Role-based access**: `admin`, `adult`, and `child` roles control visibility of finances, vault documents, private events, and timetables.
+- **No secret keys in frontend**: `GEMINI_API_KEY` is read strictly server-side (`server/geminiAssistant.js` & `vite.config.ts`).
+- **Real password reauthentication**: sensitive vault documents and primary admin transfer require verifying your password (PBKDF2 SHA-256 locally or Firebase `reauthenticateWithCredential`). No fake biometrics are used.
 
-Gemini is called only from the server, so the API key is never exposed in the browser.
+## Web vs Native Mobile Capabilities
 
-| Mode | Purpose |
-|---|---|
-| `split` | Suggest a fair chore distribution |
-| `match` | Recommend who should teach what |
-| `quiz` | Create a 5-question weekend quiz |
-| `chore` | Pick a safe chore for the loser |
+Some capabilities require a native iOS/Android wrapper (e.g., Capacitor, React Native, or Swift/Kotlin) and are **not** simulated as working in a plain web browser:
 
-All responses are JSON and shown as cards. If the key is missing or the call fails, the app uses a local fallback and shows a "Try again" button.
-
-## Tech Stack
-
-- Frontend: HTML, CSS, JavaScript (or React)
-- Backend: one serverless / Express function (`/api/coach`)
-- AI: Google Gemini API
-- Storage: browser `localStorage` (no login)
+- **Background GPS tracking**: Web geolocation only updates while the page is open with explicit user permission.
+- **SMS / Push / Email SOS dispatch**: SOS incidents and timestamps are recorded inside FamSync; external SMS/email/push requires configuring a provider (e.g., Twilio, FCM, Resend).
+- **Automatic background audio/video recording**: Web only supports explicit, permission-prompted audio recording while the modal is open.
+- **Face ID / Touch ID**: Web uses password reauthentication instead of fake biometrics.
+- **Native home-screen widgets**: Customizable widgets are provided inside the web Calendar view.
 
 ## Run Locally
 
 ```bash
-# 1. Clone
-git clone https://github.com/<your-username>/famsync.git
-cd famsync
-
-# 2. Install
 npm install
-
-# 3. Add your key
 cp .env.example .env
-# open .env and set:
-# GEMINI_API_KEY=your_key_here
-
-# 4. Start
+# Optionally set GEMINI_API_KEY and VITE_FIREBASE_* variables in .env
 npm run dev
 ```
 
-Open the local URL shown in the terminal. Get a free key from [Google AI Studio](https://aistudio.google.com/).
+To run the production Express API + static build together:
+
+```bash
+npm run build
+npm start
+```
+
+Run tests:
+
+```bash
+npm test
+```
+
+## Environment Variables
+
+See `.env.example`:
+
+- `GEMINI_API_KEY` — optional server-side Google Gemini API key (enables live AI responses).
+- `PORT` — optional Express server port (default `3001`).
+- `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID` — optional Firebase project credentials. When unset, FamSync operates cleanly in Local + optional Express Workspace mode using PBKDF2-hashed accounts and IndexedDB file storage.
 
 ## Deploy
 
-1. Push the project to GitHub.
-2. Import it into **Vercel** or **Netlify**.
-3. Add `GEMINI_API_KEY` in
+1. Push to GitHub and import into **Vercel** (frontend uses `npm run build` → `dist/`).
+2. Deploy `firestore.rules` and `storage.rules` if using Firebase.
+3. Host the Express API (`server/index.js`) with `GEMINI_API_KEY` configured in server environment variables (or wire `/api/assistant` as a Vercel Serverless Function).
