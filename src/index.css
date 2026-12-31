@@ -66,6 +66,55 @@
   --accent-text: #1D2229;
 }
 
+/* Analog Sunset — Warm Amber Evening Wind-Down Mode (works over Light or Dark) */
+html[data-analog-sunset="true"] {
+  --bg: #261B12;
+  --bg-secondary: #2E2014;
+  --surface: #332417;
+  --elevated: #3B291B;
+  --subtle: #2D1F14;
+  --hover: #422E1E;
+  --line: #503824;
+  --ink: #F7E5CA;
+  --muted: #CBB08D;
+  --faint: #9B8060;
+  --accent: #E2A353;
+  --accent-secondary: #C78436;
+  --accent-soft: rgba(226, 163, 83, 0.18);
+  --accent-text: #261B12;
+  --blue-accent: #C7A47A;
+  --blue-soft: rgba(199, 164, 122, 0.16);
+  --amber-accent: #EDB464;
+  --amber-soft: rgba(237, 180, 100, 0.18);
+  --bee-glow: rgba(237, 174, 88, 0.34);
+  transition: background-color 600ms ease, color 600ms ease;
+}
+
+html[data-analog-sunset="true"] body {
+  background-color: var(--bg);
+  color: var(--ink);
+  box-shadow: inset 0 0 120px rgba(226, 146, 56, 0.08);
+}
+
+/* Subtle Friends workspace accent distinction */
+.ws-friends {
+  --accent: #5C7796;
+  --accent-soft: #EDF2F7;
+  --accent-text: #FFFFFF;
+}
+
+.dark .ws-friends {
+  --accent: #8FA9C7;
+  --accent-soft: rgba(143, 169, 199, 0.18);
+  --accent-text: #1B222B;
+}
+
+html[data-analog-sunset="true"] .ws-friends {
+  --accent: #E2A353;
+  --accent-soft: rgba(226, 163, 83, 0.18);
+  --accent-text: #261B12;
+}
+
 @layer base {
   html {
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', system-ui, sans-serif;

@@ -312,18 +312,18 @@ export function computeSubscriptionTotals(subs: SubscriptionItem[]): {
 }
 
 export function computeMonthlyExpenses(data: FamilyWorkspace, month: string) {
-  const tx = data.expenses.filter((e) => e.date.startsWith(month));
-  const totalExpense = tx.filter((e) => e.type === 'expense').reduce((s, e) => s + e.amount, 0);
-  const totalIncome = tx.filter((e) => e.type === 'income').reduce((s, e) => s + e.amount, 0);
+  const tx = data.expenses.filter((e) => e.date.startsWith(month) && !e.isSettlement);
+  const totalExpense = Math.round(tx.filter((e) => e.type === 'expense').reduce((s, e) => s + Number(e.amount || 0), 0) * 100) / 100;
+  const totalIncome = Math.round(tx.filter((e) => e.type === 'income').reduce((s, e) => s + Number(e.amount || 0), 0) * 100) / 100;
   const budget = data.budgets.find((b) => b.month === month);
   const byCategoryMap: Record<string, number> = {};
   for (const e of tx.filter((x) => x.type === 'expense')) {
-    byCategoryMap[e.category] = (byCategoryMap[e.category] || 0) + e.amount;
+    byCategoryMap[e.category] = (byCategoryMap[e.category] || 0) + Number(e.amount || 0);
   }
   const byCategory = Object.entries(byCategoryMap)
     .map(([category, amount]) => ({
       category,
-      amount,
+      amount: Math.round(amount * 100) / 100,
       limit: budget?.categoryLimits?.[category as keyof typeof budget.categoryLimits] || 0,
       percent: totalExpense > 0 ? Math.round((amount / totalExpense) * 100) : 0,
     }))
@@ -332,11 +332,11 @@ export function computeMonthlyExpenses(data: FamilyWorkspace, month: string) {
   return {
     totalExpense,
     totalIncome,
-    net: totalIncome - totalExpense,
+    net: Math.round((totalIncome - totalExpense) * 100) / 100,
     budgetLimit: budget?.totalLimit || 0,
     budgetPercent: budget?.totalLimit ? Math.round((totalExpense / budget.totalLimit) * 100) : 0,
     byCategory,
-    unpaidBills: data.expenses.filter((e) => e.type === 'expense' && !e.paid && e.billDueDate),
+    unpaidBills: data.expenses.filter((e) => e.type === 'expense' && !e.isSettlement && !e.paid && e.billDueDate),
   };
 }
 
@@ -514,6 +514,64 @@ export function deriveNotifications(
       });
   }
 
+  if (prefs.challenges !== false && data.challenges?.length) {
+    data.challenges.forEach((ch) => {
+      ch.rewardChanges
+        .filter((rc) => rc.status === 'pending' && rc.approvals[viewer.id] === 'pending')
+        .forEach((rc) => {
+          const id = `ch-chg-${rc.id}`;
+          list.push({
+            id,
+            familyId: data.family.id,
+            category: 'challenges',
+            priority: 'high',
+            title: `Reward change needs approval`,
+            message: `${ch.title}: "${rc.newReward}"`,
+            timestamp: rc.proposedAt,
+            targetSection: 'challenges',
+            read: readSet.has(id),
+          });
+        });
+      if (ch.status === 'active' && diffDays(ch.endDate, todayStr) >= 0 && diffDays(ch.endDate, todayStr) <= 2) {
+        const id = `ch-due-${ch.id}-${ch.endDate}`;
+        list.push({
+          id,
+          familyId: data.family.id,
+          category: 'challenges',
+          priority: 'normal',
+          title: `${ch.mode === 'goal' ? 'Goal' : 'Challenge'} ending soon`,
+          message: `${ch.title} ends ${formatDateShort(ch.endDate, todayStr)}`,
+          timestamp: ch.endDate,
+          targetSection: 'challenges',
+          read: readSet.has(id),
+        });
+      }
+    });
+  }
+
+  if (prefs.trips !== false && data.trips?.length) {
+    data.trips
+      .filter((tr) => tr.status !== 'completed' && diffDays(tr.startDate, todayStr) >= 0 && diffDays(tr.startDate, todayStr) <= 7)
+      .forEach((tr) => {
+        const id = `trip-${tr.id}-${tr.startDate}`;
+        list.push({
+          id,
+          familyId: data.family.id,
+          category: 'trips',
+          priority: 'normal',
+          title: `Upcoming trip: ${tr.title}`,
+          message: `${tr.destination} · starts ${formatDateShort(tr.startDate, todayStr)}`,
+          timestamp: tr.startDate,
+          targetSection: 'trips',
+          read: readSet.has(id),
+        });
+      });
+  }
+
   const rank = { high: 0, normal: 1, low: 2 };
   return list.sort((a, b) => rank[a.priority] - rank[b.priority]);
+}
+
+export function isFriendsWorkspace(family?: Family | null): boolean {
+  return family?.workspaceType === 'friends';
 }

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CalendarPlus, Plus, Trash2, Vote } from 'lucide-react';
+import { CalendarPlus, Compass, MessageSquare, Plus, Trash2, Vote } from 'lucide-react';
 import type { FamilyMember, FamilyPoll, FamilyWorkspace, NavSection } from '../../types';
 import { addDays, generateId, getTodayStr } from '../../utils/helpers';
 import { EmptyState, Label, Modal, Panel, Pill, SectionTitle, btnPrimary, btnSecondary, inputCls } from '../common/UIPrimitives';
@@ -19,6 +19,9 @@ export const PollsView: React.FC<PollsViewProps> = ({ data, viewer, onUpdate, on
   const [category, setCategory] = useState<FamilyPoll['category']>('outing');
   const [deadline, setDeadline] = useState(addDays(today, 3));
   const [optionsText, setOptionsText] = useState('');
+  const [anonymous, setAnonymous] = useState(false);
+  const [allowMultiple, setAllowMultiple] = useState(false);
+  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -39,11 +42,16 @@ export const PollsView: React.FC<PollsViewProps> = ({ data, viewer, onUpdate, on
       eligibleRoles: ['admin', 'adult', 'child'],
       createdByMemberId: viewer.id,
       closed: false,
+      anonymous,
+      allowMultiple,
+      comments: [],
       createdAt: new Date().toISOString(),
     };
     onUpdate((prev) => ({ ...prev, polls: [poll, ...prev.polls] }));
     setQuestion('');
     setOptionsText('');
+    setAnonymous(false);
+    setAllowMultiple(false);
     setModalOpen(false);
     onToast('Poll created.', 'success');
   };
@@ -55,16 +63,61 @@ export const PollsView: React.FC<PollsViewProps> = ({ data, viewer, onUpdate, on
         if (p.id !== pollId || p.closed) return p;
         return {
           ...p,
-          options: p.options.map((o) => ({
-            ...o,
-            voterMemberIds:
-              o.id === optionId
-                ? Array.from(new Set([...o.voterMemberIds, viewer.id]))
-                : o.voterMemberIds.filter((id) => id !== viewer.id),
-          })),
+          options: p.options.map((o) => {
+            const hasVote = o.voterMemberIds.includes(viewer.id);
+            if (p.allowMultiple) {
+              if (o.id !== optionId) return o;
+              return {
+                ...o,
+                voterMemberIds: hasVote
+                  ? o.voterMemberIds.filter((id) => id !== viewer.id)
+                  : [...o.voterMemberIds, viewer.id],
+              };
+            }
+            return {
+              ...o,
+              voterMemberIds:
+                o.id === optionId
+                  ? Array.from(new Set([...o.voterMemberIds, viewer.id]))
+                  : o.voterMemberIds.filter((id) => id !== viewer.id),
+            };
+          }),
         };
       }),
     }));
+  };
+
+  const convertToTripActivity = (poll: FamilyPoll) => {
+    const trip = data.trips?.[0];
+    if (!trip) {
+      onToast('Create a trip in Trip Planner first.', 'info');
+      return;
+    }
+    const winner = [...poll.options].sort((a, b) => b.voterMemberIds.length - a.voterMemberIds.length)[0];
+    if (!winner) return;
+    const actId = generateId('ta');
+    onUpdate((prev) => ({
+      ...prev,
+      polls: prev.polls.map((p) => (p.id === poll.id ? { ...p, closed: true, convertedTripActivityId: actId, linkedTripId: trip.id } : p)),
+      trips: (prev.trips || []).map((t) =>
+        t.id === trip.id
+          ? {
+              ...t,
+              activities: [
+                ...t.activities,
+                {
+                  id: actId,
+                  title: winner.label,
+                  suggestedByMemberId: viewer.id,
+                  voterMemberIds: winner.voterMemberIds,
+                  status: 'approved',
+                },
+              ],
+            }
+          : t
+      ),
+    }));
+    onToast(`Sent "${winner.label}" to ${trip.title}.`, 'success');
   };
 
   const convertToEvent = (poll: FamilyPoll) => {
@@ -127,8 +180,10 @@ export const PollsView: React.FC<PollsViewProps> = ({ data, viewer, onUpdate, on
               <Panel key={poll.id} className="p-5 space-y-3.5">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="flex items-center gap-1.5 mb-1">
+                    <div className="flex items-center gap-1.5 mb-1 flex-wrap">
                       <Pill>{poll.category}</Pill>
+                      {poll.anonymous && <Pill tone="blue">Anonymous</Pill>}
+                      {poll.allowMultiple && <Pill>Multi-select</Pill>}
                       <Pill tone={poll.closed ? 'neutral' : 'accent'}>
                         {poll.closed ? 'Decided' : `Closes ${poll.deadline}`}
                       </Pill>
@@ -167,19 +222,72 @@ export const PollsView: React.FC<PollsViewProps> = ({ data, viewer, onUpdate, on
                   })}
                 </div>
 
-                <div className="flex items-center justify-between pt-2 border-t border-line text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-line text-xs">
                   <span className="text-faint">{totalVotes} vote{totalVotes !== 1 ? 's' : ''}</span>
-                  {poll.convertedEventId ? (
-                    <button onClick={() => onNavigate('calendar')} className="text-accent font-medium hover:underline">
-                      View on calendar
-                    </button>
-                  ) : (
-                    totalVotes > 0 && !poll.closed && (
-                      <button onClick={() => convertToEvent(poll)} className="inline-flex items-center gap-1 text-accent font-medium hover:underline">
-                        <CalendarPlus className="w-3.5 h-3.5" /> Add winner to calendar
+                  <div className="flex items-center gap-3">
+                    {poll.convertedEventId ? (
+                      <button onClick={() => onNavigate('calendar')} className="text-accent font-medium hover:underline">
+                        View on calendar
                       </button>
-                    )
+                    ) : poll.convertedTripActivityId ? (
+                      <button onClick={() => onNavigate('trips')} className="text-accent font-medium hover:underline">
+                        View in trip
+                      </button>
+                    ) : (
+                      totalVotes > 0 && !poll.closed && (
+                        <>
+                          <button onClick={() => convertToEvent(poll)} className="inline-flex items-center gap-1 text-accent font-medium hover:underline">
+                            <CalendarPlus className="w-3.5 h-3.5" /> Calendar
+                          </button>
+                          {(data.trips?.length || 0) > 0 && (
+                            <button onClick={() => convertToTripActivity(poll)} className="inline-flex items-center gap-1 text-accent font-medium hover:underline">
+                              <Compass className="w-3.5 h-3.5" /> Trip
+                            </button>
+                          )}
+                        </>
+                      )
+                    )}
+                  </div>
+                </div>
+
+                {/* Optional Poll Comments */}
+                <div className="space-y-2 pt-2 border-t border-line/60">
+                  {(poll.comments || []).length > 0 && (
+                    <div className="space-y-1">
+                      {(poll.comments || []).map((c) => (
+                        <div key={c.id} className="text-[11px] text-muted">
+                          <strong className="text-ink">{data.members.find((m) => m.id === c.memberId)?.name || 'Member'}:</strong> {c.text}
+                        </div>
+                      ))}
+                    </div>
                   )}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const txt = (commentDrafts[poll.id] || '').trim();
+                      if (!txt) return;
+                      onUpdate((prev) => ({
+                        ...prev,
+                        polls: prev.polls.map((p) =>
+                          p.id === poll.id
+                            ? { ...p, comments: [...(p.comments || []), { id: generateId('pc'), memberId: viewer.id, text: txt, createdAt: new Date().toISOString() }] }
+                            : p
+                        ),
+                      }));
+                      setCommentDrafts((prev) => ({ ...prev, [poll.id]: '' }));
+                    }}
+                    className="flex gap-1.5"
+                  >
+                    <input
+                      className={`${inputCls} text-[11px] py-1.5`}
+                      placeholder="Add a comment…"
+                      value={commentDrafts[poll.id] || ''}
+                      onChange={(e) => setCommentDrafts((prev) => ({ ...prev, [poll.id]: e.target.value }))}
+                    />
+                    <button type="submit" className="px-2.5 py-1 rounded-xl border border-line bg-bg text-muted hover:text-ink" aria-label="Post comment">
+                      <MessageSquare className="w-3.5 h-3.5" />
+                    </button>
+                  </form>
                 </div>
               </Panel>
             );
@@ -194,10 +302,20 @@ export const PollsView: React.FC<PollsViewProps> = ({ data, viewer, onUpdate, on
             <div>
               <Label>Category</Label>
               <select className={inputCls} value={category} onChange={(e) => setCategory(e.target.value as any)}>
-                {['outing', 'restaurant', 'destination', 'movie', 'activity', 'decision'].map((c) => <option key={c} value={c}>{c}</option>)}
+                {['outing', 'restaurant', 'destination', 'movie', 'activity', 'date', 'purchase', 'decision'].map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
             </div>
             <div><Label>Deadline</Label><input type="date" className={inputCls} value={deadline} onChange={(e) => setDeadline(e.target.value)} required /></div>
+          </div>
+          <div className="flex flex-wrap gap-4 text-xs text-ink">
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" checked={allowMultiple} onChange={(e) => setAllowMultiple(e.target.checked)} className="accent-accent" />
+              Allow multiple selections
+            </label>
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" checked={anonymous} onChange={(e) => setAnonymous(e.target.checked)} className="accent-accent" />
+              Anonymous voting
+            </label>
           </div>
           <div>
             <Label>Options (one per line)</Label>

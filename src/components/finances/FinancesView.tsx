@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Lock, Plus, Receipt, Repeat, Trash2 } from 'lucide-react';
-import type { Expense, ExpenseCategory, FamilyMember, FamilyWorkspace, SubscriptionItem } from '../../types';
+import { Check, Lock, Plus, Receipt, Repeat, Trash2, Users } from 'lucide-react';
+import type { Expense, ExpenseCategory, ExpenseSplitMode, FamilyMember, FamilyWorkspace, SubscriptionItem } from '../../types';
 import {
   canAccessFinance,
   canEditFinance,
@@ -11,6 +11,7 @@ import {
   getMonthStr,
   getTodayStr,
 } from '../../utils/helpers';
+import { calculateExpenseSplits, computeMemberBalances, computeSimplifiedSettlements } from '../../utils/financeSplits';
 import { saveBlob } from '../../services/blobStorage';
 import { EmptyState, Label, Modal, Panel, Pill, SectionTitle, btnPrimary, btnSecondary, inputCls } from '../common/UIPrimitives';
 
@@ -24,7 +25,7 @@ interface FinancesViewProps {
 const EXPENSE_CATS: ExpenseCategory[] = ['Groceries', 'Housing', 'Utilities', 'Education', 'Healthcare', 'Transport', 'Dining', 'Travel', 'Subscriptions', 'Household', 'Other'];
 
 export const FinancesView: React.FC<FinancesViewProps> = ({ data, viewer, onUpdate, onToast }) => {
-  const [tab, setTab] = useState<'overview' | 'subscriptions'>('overview');
+  const [tab, setTab] = useState<'overview' | 'splits' | 'subscriptions'>('overview');
   const [month, setMonth] = useState(getMonthStr());
   const [txModal, setTxModal] = useState(false);
   const [budgetModal, setBudgetModal] = useState(false);
@@ -36,6 +37,11 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ data, viewer, onUpda
   const [txCat, setTxCat] = useState<string>('Groceries');
   const [txDate, setTxDate] = useState(getTodayStr());
   const [txBillDue, setTxBillDue] = useState('');
+  const [txPaidBy, setTxPaidBy] = useState(viewer.id);
+  const [splitMode, setSplitMode] = useState<ExpenseSplitMode>(data.family.workspaceType === 'friends' ? 'equal' : 'none');
+  const [splitMemberIds, setSplitMemberIds] = useState<string[]>(data.members.map((m) => m.id));
+  const [customSplits, setCustomSplits] = useState<Record<string, string>>({});
+  const [pctSplits, setPctSplits] = useState<Record<string, string>>({});
   const [receipt, setReceipt] = useState<File | null>(null);
 
   const currentBudget = data.budgets.find((b) => b.month === month);
@@ -67,11 +73,51 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ data, viewer, onUpda
   const summary = computeMonthlyExpenses(data, month);
   const subTotals = computeSubscriptionTotals(data.subscriptions);
   const monthTx = data.expenses.filter((e) => e.date.startsWith(month)).sort((a, b) => b.date.localeCompare(a.date));
+  const memberBalances = computeMemberBalances(data.expenses);
+  const settlements = computeSimplifiedSettlements(data.expenses);
+  const splitTxCount = data.expenses.filter((e) => e.splits && Object.keys(e.splits).length > 0).length;
+
+  const handleRecordSettlement = (fromId: string, toId: string, amount: number) => {
+    const fromName = data.members.find((m) => m.id === fromId)?.name || 'Member';
+    const toName = data.members.find((m) => m.id === toId)?.name || 'Member';
+    const tx: Expense = {
+      id: generateId('settle'),
+      familyId: data.family.id,
+      title: `Settlement: ${fromName} → ${toName}`,
+      amount,
+      type: 'expense',
+      category: 'Other',
+      date: getTodayStr(),
+      ownerMemberId: fromId,
+      isRecurring: false,
+      paid: true,
+      isSettlement: true,
+      settledFromMemberId: fromId,
+      settledToMemberId: toId,
+      createdAt: new Date().toISOString(),
+    };
+    onUpdate((prev) => ({ ...prev, expenses: [tx, ...prev.expenses] }));
+    onToast(`Recorded bookkeeping settlement (${fromName} → ${toName}). No real transfer was initiated.`, 'success');
+  };
 
   const handleSaveTx = async (e: React.FormEvent) => {
     e.preventDefault();
     const amount = parseFloat(txAmount);
     if (!txTitle.trim() || !amount || amount <= 0) return onToast('Enter a valid title and amount.', 'error');
+
+    let computedSplits: Record<string, number> | undefined;
+    if (txType === 'expense' && splitMode !== 'none') {
+      const customNums: Record<string, number> = {};
+      const pctNums: Record<string, number> = {};
+      splitMemberIds.forEach((id) => {
+        customNums[id] = parseFloat(customSplits[id] || '0');
+        pctNums[id] = parseFloat(pctSplits[id] || '0');
+      });
+      const res = calculateExpenseSplits(amount, splitMode, splitMemberIds, customNums, pctNums);
+      if (!res.valid) return onToast(res.error || 'Invalid split values.', 'error');
+      computedSplits = res.splits;
+    }
+
     let receiptStorageId: string | undefined;
     if (receipt) {
       receiptStorageId = `${data.family.id}_rcpt_${generateId('r')}`;
@@ -85,18 +131,23 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ data, viewer, onUpda
       type: txType,
       category: txCat as any,
       date: txDate,
-      ownerMemberId: viewer.id,
+      ownerMemberId: txPaidBy || viewer.id,
       isRecurring: false,
       billDueDate: txBillDue || undefined,
       paid: !txBillDue,
       receiptStorageId,
       receiptFileName: receipt?.name,
+      splitMode: txType === 'expense' ? splitMode : 'none',
+      splitMemberIds: txType === 'expense' && splitMode !== 'none' ? splitMemberIds : undefined,
+      splits: computedSplits,
       createdAt: new Date().toISOString(),
     };
     onUpdate((prev) => ({ ...prev, expenses: [tx, ...prev.expenses] }));
     setTxTitle('');
     setTxAmount('');
     setTxBillDue('');
+    setCustomSplits({});
+    setPctSplits({});
     setReceipt(null);
     setTxModal(false);
     onToast('Entry saved.', 'success');
@@ -163,16 +214,83 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ data, viewer, onUpda
         }
       />
 
-      <div className="inline-flex rounded-xl bg-subtle p-1 border border-line/60">
+      <div className="inline-flex rounded-xl bg-subtle p-1 border border-line/60 flex-wrap">
         <button onClick={() => setTab('overview')} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${tab === 'overview' ? 'bg-surface text-ink shadow-xs' : 'text-muted'}`}>
-          Expenses & Budget
+          Expenses &amp; Budget
+        </button>
+        <button onClick={() => setTab('splits')} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${tab === 'splits' ? 'bg-surface text-ink shadow-xs' : 'text-muted'}`}>
+          Splits &amp; Balances ({splitTxCount})
         </button>
         <button onClick={() => setTab('subscriptions')} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${tab === 'subscriptions' ? 'bg-surface text-ink shadow-xs' : 'text-muted'}`}>
           Subscriptions ({data.subscriptions.filter((s) => s.active).length})
         </button>
       </div>
 
-      {tab === 'overview' ? (
+      {tab === 'splits' ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Panel className="p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-ink">Member Balances</h2>
+                <button onClick={() => { setSplitMode('equal'); setTxModal(true); }} className="text-xs font-medium text-accent hover:underline">
+                  + Add split expense
+                </button>
+              </div>
+              <div className="divide-y divide-line">
+                {data.members.map((m) => {
+                  const bal = memberBalances[m.id] || 0;
+                  return (
+                    <div key={m.id} className="py-2.5 flex items-center justify-between text-xs">
+                      <span className="font-medium text-ink">{m.name}</span>
+                      <span className={`font-semibold ${bal > 0.01 ? 'text-accent' : bal < -0.01 ? 'text-danger' : 'text-muted'}`}>
+                        {bal > 0.01 ? `Owed ${formatCurrency(bal, sym)}` : bal < -0.01 ? `Owes ${formatCurrency(-bal, sym)}` : 'Settled'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </Panel>
+
+            <Panel className="p-5 space-y-3">
+              <h2 className="text-sm font-semibold text-ink">Who Owes Whom</h2>
+              {settlements.length === 0 ? (
+                <div className="py-6 text-center text-xs text-muted">
+                  <Users className="w-5 h-5 mx-auto mb-2 text-faint" />
+                  Everyone in {data.family.name} is all settled up.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {settlements.map((st, idx) => {
+                    const fromName = data.members.find((m) => m.id === st.fromMemberId)?.name || 'Member';
+                    const toName = data.members.find((m) => m.id === st.toMemberId)?.name || 'Member';
+                    return (
+                      <div key={idx} className="p-3 rounded-xl bg-subtle border border-line flex items-center justify-between gap-3 text-xs">
+                        <div className="min-w-0">
+                          <span className="font-semibold text-ink">{fromName}</span>
+                          <span className="text-muted"> owes </span>
+                          <span className="font-semibold text-ink">{toName}</span>
+                          <div className="text-accent font-semibold mt-0.5">{formatCurrency(st.amount, sym)}</div>
+                        </div>
+                        {canEdit && (
+                          <button
+                            onClick={() => handleRecordSettlement(st.fromMemberId, st.toMemberId, st.amount)}
+                            className={btnSecondary}
+                          >
+                            <Check className="w-3.5 h-3.5" /> Record Settled
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                  <p className="text-[11px] text-faint pt-1">
+                    Bookkeeping only — FamSync does not initiate real money transfers.
+                  </p>
+                </div>
+              )}
+            </Panel>
+          </div>
+        </div>
+      ) : tab === 'overview' ? (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <Panel className="p-4">
@@ -342,6 +460,74 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ data, viewer, onUpda
             {txType === 'expense' && <div><Label>Bill due date (opt.)</Label><input type="date" className={inputCls} value={txBillDue} onChange={(e) => setTxBillDue(e.target.value)} /></div>}
           </div>
           <div><Label>Receipt (optional)</Label><input type="file" accept="image/*,application/pdf" className="text-xs text-muted" onChange={(e) => setReceipt(e.target.files?.[0] || null)} /></div>
+
+          {txType === 'expense' && (
+            <div className="p-3 rounded-xl bg-subtle border border-line space-y-2.5">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <Label>Paid by</Label>
+                  <select className={inputCls} value={txPaidBy} onChange={(e) => setTxPaidBy(e.target.value)}>
+                    {data.members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <Label>Split mode</Label>
+                  <select className={inputCls} value={splitMode} onChange={(e) => setSplitMode(e.target.value as ExpenseSplitMode)}>
+                    <option value="none">No split (household)</option>
+                    <option value="equal">Equal split</option>
+                    <option value="custom">Custom amounts</option>
+                    <option value="percentage">Percentages (%)</option>
+                  </select>
+                </div>
+              </div>
+              {splitMode !== 'none' && (
+                <div className="space-y-1.5">
+                  <Label>Split between</Label>
+                  <div className="space-y-1.5">
+                    {data.members.map((m) => {
+                      const included = splitMemberIds.includes(m.id);
+                      return (
+                        <div key={m.id} className="flex items-center justify-between gap-2 text-xs">
+                          <label className="inline-flex items-center gap-2 cursor-pointer text-ink">
+                            <input
+                              type="checkbox"
+                              checked={included}
+                              onChange={() =>
+                                setSplitMemberIds((prev) => included ? prev.filter((x) => x !== m.id) : [...prev, m.id])
+                              }
+                              className="accent-accent"
+                            />
+                            {m.name}
+                          </label>
+                          {included && splitMode === 'custom' && (
+                            <input
+                              type="number"
+                              step="0.01"
+                              className="w-24 px-2 py-1 rounded-lg border border-line bg-surface text-xs"
+                              placeholder={sym}
+                              value={customSplits[m.id] || ''}
+                              onChange={(e) => setCustomSplits((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                            />
+                          )}
+                          {included && splitMode === 'percentage' && (
+                            <input
+                              type="number"
+                              step="0.1"
+                              className="w-24 px-2 py-1 rounded-lg border border-line bg-surface text-xs"
+                              placeholder="%"
+                              value={pctSplits[m.id] || ''}
+                              onChange={(e) => setPctSplits((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setTxModal(false)} className={btnSecondary}>Cancel</button>
             <button type="submit" className={btnPrimary}>Save</button>

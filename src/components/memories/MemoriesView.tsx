@@ -5,6 +5,7 @@ import { canViewMemory, generateId, getOnThisDayMemories, getTodayStr } from '..
 import { deleteBlob, getBlob, saveBlob } from '../../services/blobStorage';
 import { isFirebaseConfigured, uploadBlobToFirebase } from '../../services/firebase';
 import { EmptyState, Label, Modal, Panel, Pill, SectionTitle, btnPrimary, btnSecondary, inputCls } from '../common/UIPrimitives';
+import { MemoriesExtraPanels } from './MemoriesExtraPanels';
 
 interface MemoriesViewProps {
   data: FamilyWorkspace;
@@ -355,6 +356,8 @@ export const MemoriesView: React.FC<MemoriesViewProps> = ({ data, viewer, onUpda
           </div>
         </form>
       </Modal>
+
+      <MemoriesExtraPanels data={data} viewer={viewer} onUpdate={onUpdate} onToast={onToast} />
     </div>
   );
 };

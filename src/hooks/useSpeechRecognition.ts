@@ -184,7 +184,7 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions = {}) 
     setState((prev) => (prev === 'error' ? 'idle' : prev));
   }, []);
 
-  const start = useCallback(async () => {
+  const start = useCallback(() => {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
       setError('Speech recognition is not supported in this browser. Try Chrome, Edge, or Safari — or type your request directly.');
@@ -192,32 +192,16 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions = {}) 
       return;
     }
 
+    // Check passive permission hint only (never await getUserMedia before rec.start() —
+    // awaiting breaks synchronous user-gesture activation in Safari/Chrome and can lock the audio route).
+    if (permissionHint === 'denied') {
+      setError('Microphone permission is blocked. Allow microphone access in your browser site settings, then click Retry.');
+      setState('error');
+      return;
+    }
+
     // Prevent duplicate sessions / InvalidStateError
     releaseSession(true);
-
-    // Pre-flight microphone availability/permission check when possible
-    if (navigator.mediaDevices?.getUserMedia) {
-      try {
-        const probeStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        // Release probe track immediately so Web Speech API can claim the mic cleanly
-        probeStream.getTracks().forEach((track) => track.stop());
-        setPermissionHint('granted');
-      } catch (err: any) {
-        const name = err?.name || '';
-        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-          setPermissionHint('denied');
-          setError('Microphone permission was denied. Allow microphone access in your browser site settings, then try again.');
-        } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-          setError('No microphone was found on this device. Connect a microphone or type your message.');
-        } else if (name === 'NotReadableError' || name === 'TrackStartError') {
-          setError('Microphone is currently busy in another app. Close it and try again.');
-        } else {
-          setError('Could not access the microphone. Check permissions or type your request.');
-        }
-        setState('error');
-        return;
-      }
-    }
 
     const myToken = ++sessionTokenRef.current;
     cancelledRef.current = false;
@@ -232,6 +216,8 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions = {}) 
     try {
       const rec = new Ctor();
       rec.lang = lang;
+      // continuous=false avoids stuck sessions and stale buffer bugs in Safari/mobile Chrome
+      // while interimResults=true still streams live words as the user speaks.
       rec.continuous = true;
       rec.interimResults = true;
       rec.maxAlternatives = 1;
@@ -268,7 +254,7 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions = {}) 
           onChangeRef.current?.(combined, !interimTextRef.current);
         }
 
-        // Gentle auto-stop after 2.6s of silence once speech has been captured
+        // Gentle auto-stop after 2.4s of silence once speech has been captured
         clearAutoStop();
         if (combined) {
           autoStopTimerRef.current = window.setTimeout(() => {
@@ -279,7 +265,7 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions = {}) 
                 finishSession(false);
               }
             }
-          }, 2600);
+          }, 2400);
         }
       };
 
@@ -297,16 +283,15 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions = {}) 
 
         if (code === 'not-allowed' || code === 'service-not-allowed') {
           setPermissionHint('denied');
-          setError('Microphone access was blocked by the browser. Allow mic access in site settings and retry.');
+          setError('Microphone access was blocked by the browser. Allow mic access in site settings (and ensure you are on https:// or localhost), then retry.');
           setState('error');
         } else if (code === 'audio-capture') {
           setError('No working microphone was detected. Check your input device or type your message.');
           setState('error');
         } else if (code === 'network') {
-          setError('Browser speech service could not connect (common offline or in restricted browsers). Type your message instead.');
+          setError('Browser speech service could not connect (offline or restricted browser). Please type your message directly.');
           setState('error');
         } else if (code === 'no-speech') {
-          // Only show error if nothing at all was captured yet
           const hasText = `${finalTextRef.current} ${interimTextRef.current}`.trim().length > 0;
           if (!hasText) {
             setError('No speech was heard. Tap the microphone and speak close to the mic.');
@@ -331,7 +316,7 @@ export function useSpeechRecognition(options: UseSpeechRecognitionOptions = {}) 
       setError('Unable to start speech recognition. Please retry or type your request.');
       setState('error');
     }
-  }, [finishSession, lang, releaseSession]);
+  }, [finishSession, lang, permissionHint, releaseSession]);
 
   return {
     supported,

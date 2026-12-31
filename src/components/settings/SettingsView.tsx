@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import { Check, Copy, Download, LogOut, Monitor, Moon, Plus, ShieldCheck, Sun, Trash2 } from 'lucide-react';
 import type { Family, FamilyMember, FamilyWorkspace, MemberRole, NotificationPreferences, ThemeMode, UserAccount } from '../../types';
 import { MEMBER_COLORS, generateId, getInitials } from '../../utils/helpers';
-import { exportWorkspaceJSON, reauthenticateUser } from '../../services/storage';
+import { exportWorkspaceJSON, createInviteToken, reauthenticateUser } from '../../services/storage';
 import { isFirebaseConfigured } from '../../services/firebase';
+import { isFriendsWorkspace } from '../../utils/helpers';
+import { AnalogSunsetSection } from '../wellbeing/AnalogSunsetSection';
 import { AvatarDot, Label, Modal, Panel, Pill, SectionTitle, btnPrimary, btnSecondary, inputCls } from '../common/UIPrimitives';
 
 interface SettingsViewProps {
@@ -40,6 +42,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [newRel, setNewRel] = useState('');
   const [newRole, setNewRole] = useState<MemberRole>('adult');
   const [newBday, setNewBday] = useState('');
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteDays, setInviteDays] = useState('7');
+  const isFriends = isFriendsWorkspace(data.family);
 
   // Admin transfer modal (requires real password reauthentication)
   const [transferModal, setTransferModal] = useState(false);
@@ -241,20 +246,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* Permissions & Notifications */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <Panel className="p-5 space-y-3">
-          <h2 className="text-sm font-semibold text-ink">Privacy & permissions</h2>
-          {([
-            ['childrenCanViewFinance', 'Children can view household finances'],
-            ['childrenCanViewVault', 'Children can access document vault'],
-            ['childrenCanCreateSharedEvents', 'Children can create shared family events'],
-            ['parentsCanViewChildPersonalEvents', 'Parents can view child private events'],
-            ['parentsCanViewChildTimetable', 'Parents can view child timetables'],
-            ['adultsCanManageBudget', 'Adults can edit budgets & expenses'],
-          ] as [keyof Family['permissions'], string][]).map(([k, label]) => (
-            <label key={k} className="flex items-center justify-between gap-2 text-xs text-ink cursor-pointer">
-              <span>{label}</span>
-              <input type="checkbox" disabled={viewer.role !== 'admin'} checked={data.family.permissions[k]} onChange={() => togglePerm(k)} className="accent-accent" />
-            </label>
-          ))}
+          <h2 className="text-sm font-semibold text-ink">Privacy &amp; permissions</h2>
+          {isFriends ? (
+            <>
+              <label className="flex items-center justify-between gap-2 text-xs text-ink cursor-pointer">
+                <span>Show optional Timetable tab in this group</span>
+                <input
+                  type="checkbox"
+                  disabled={viewer.role !== 'admin'}
+                  checked={Boolean(data.family.showTimetableInFriends)}
+                  onChange={() =>
+                    onUpdate((prev) => ({
+                      ...prev,
+                      family: { ...prev.family, showTimetableInFriends: !prev.family.showTimetableInFriends },
+                    }))
+                  }
+                  className="accent-accent"
+                />
+              </label>
+              <p className="text-[11px] text-faint">
+                Friends groups are strictly isolated from your Family Vault, GPS location, finances, and private family events.
+              </p>
+            </>
+          ) : (
+            ([
+              ['childrenCanViewFinance', 'Children can view household finances'],
+              ['childrenCanViewVault', 'Children can access document vault'],
+              ['childrenCanCreateSharedEvents', 'Children can create shared family events'],
+              ['parentsCanViewChildPersonalEvents', 'Parents can view child private events'],
+              ['parentsCanViewChildTimetable', 'Parents can view child timetables'],
+              ['adultsCanManageBudget', 'Adults can edit budgets & expenses'],
+            ] as [keyof Family['permissions'], string][]).map(([k, label]) => (
+              <label key={k} className="flex items-center justify-between gap-2 text-xs text-ink cursor-pointer">
+                <span>{label}</span>
+                <input type="checkbox" disabled={viewer.role !== 'admin'} checked={data.family.permissions[k]} onChange={() => togglePerm(k)} className="accent-accent" />
+              </label>
+            ))
+          )}
         </Panel>
 
         <Panel className="p-5 space-y-3">
@@ -263,12 +291,95 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {(Object.keys(data.notificationPreferences) as (keyof NotificationPreferences)[]).map((k) => (
               <label key={k} className="flex items-center gap-2 text-xs text-ink capitalize cursor-pointer">
                 <input type="checkbox" checked={data.notificationPreferences[k]} onChange={() => toggleNotif(k)} className="accent-accent" />
-                {k}
+                {k === 'analogSunset' ? 'Analog Sunset' : k}
               </label>
             ))}
           </div>
         </Panel>
       </div>
+
+      {/* Secure Expiring Invite Tokens */}
+      {viewer.role === 'admin' && (
+        <Panel className="p-5 space-y-3">
+          <div>
+            <h2 className="text-sm font-semibold text-ink">Expiring invite links / tokens</h2>
+            <p className="text-xs text-muted">Create revocable, time-limited tokens for joining {data.family.name}.</p>
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const tok = createInviteToken(viewer.id, {
+                email: inviteEmail || undefined,
+                role: 'adult',
+                expiresInDays: Number(inviteDays) || 7,
+              });
+              onUpdate((prev) => ({
+                ...prev,
+                family: { ...prev.family, inviteTokens: [tok, ...(prev.family.inviteTokens || [])] },
+              }));
+              setInviteEmail('');
+              navigator.clipboard?.writeText(tok.token).catch(() => {});
+              onToast(`Invite token ${tok.token} created & copied.`, 'success');
+            }}
+            className="flex flex-wrap gap-2"
+          >
+            <input
+              className={`${inputCls} text-xs flex-1 min-w-[180px]`}
+              type="email"
+              placeholder="Restrict to email (optional)"
+              value={inviteEmail}
+              onChange={(e) => setInviteEmail(e.target.value)}
+            />
+            <select className={`${inputCls} text-xs w-32`} value={inviteDays} onChange={(e) => setInviteDays(e.target.value)}>
+              <option value="1">1 day</option>
+              <option value="7">7 days</option>
+              <option value="30">30 days</option>
+            </select>
+            <button type="submit" className={btnSecondary}>Generate Token</button>
+          </form>
+          {(data.family.inviteTokens || []).length > 0 && (
+            <div className="divide-y divide-line">
+              {(data.family.inviteTokens || []).map((t) => {
+                const expired = new Date(t.expiresAt).getTime() < Date.now();
+                return (
+                  <div key={t.token} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-semibold text-ink">{t.token}</span>
+                      {t.email && <span className="text-muted">({t.email})</span>}
+                      <Pill tone={t.revoked ? 'danger' : expired ? 'amber' : 'accent'}>
+                        {t.revoked ? 'Revoked' : expired ? 'Expired' : `Expires ${t.expiresAt.slice(0, 10)}`}
+                      </Pill>
+                    </div>
+                    {!t.revoked && (
+                      <button
+                        onClick={() =>
+                          onUpdate((prev) => ({
+                            ...prev,
+                            family: {
+                              ...prev.family,
+                              inviteTokens: (prev.family.inviteTokens || []).map((x) =>
+                                x.token === t.token ? { ...x, revoked: true } : x
+                              ),
+                            },
+                          }))
+                        }
+                        className="text-danger font-medium hover:underline"
+                      >
+                        Revoke
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Panel>
+      )}
+
+      {/* Analog Sunset: Evening Wind-Down Experience (Family workspace) */}
+      {!isFriends && (
+        <AnalogSunsetSection data={data} viewer={viewer} onUpdate={onUpdate} onToast={onToast} />
+      )}
 
       {/* System Status & Account */}
       <Panel className="p-5 flex flex-wrap items-center justify-between gap-3">

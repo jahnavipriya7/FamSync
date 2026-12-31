@@ -249,11 +249,15 @@ export async function joinFamilyByInviteCode(
   user: UserAccount,
   relation = 'Member'
 ): Promise<FamilyWorkspace> {
-  const clean = code.trim().toUpperCase();
-  if (!clean) throw new Error('Enter a valid invite code.');
+  const clean = code.trim();
+  const upper = clean.toUpperCase();
+  if (!clean) throw new Error('Enter a valid invite code or token.');
 
   let found: FamilyWorkspace | null = null;
-  if (isFirebaseConfigured) found = await findFamilyByInviteFirestore(clean);
+  let matchedRole: FamilyMember['role'] = 'adult';
+  let matchedToken: string | undefined;
+
+  if (isFirebaseConfigured) found = await findFamilyByInviteFirestore(upper);
 
   if (!found) {
     for (let i = 0; i < localStorage.length; i++) {
@@ -261,12 +265,29 @@ export async function joinFamilyByInviteCode(
       if (key?.startsWith(KEY_WORKSPACE_PREFIX)) {
         try {
           const parsed = JSON.parse(localStorage.getItem(key) || '') as FamilyWorkspace;
-          if (parsed?.family?.inviteCode?.toUpperCase() === clean) {
+          // Check expiring inviteTokens first (supports Friends groups & secure Family links)
+          const tok = parsed?.family?.inviteTokens?.find(
+            (t) => t.token.toUpperCase() === upper
+          );
+          if (tok) {
+            if (tok.revoked) throw new Error('This invitation link has been revoked.');
+            if (new Date(tok.expiresAt).getTime() < Date.now()) {
+              throw new Error('This invitation link has expired.');
+            }
+            if (tok.email && tok.email.toLowerCase() !== user.email.toLowerCase()) {
+              throw new Error('This invitation was issued for a different email address.');
+            }
+            found = parsed;
+            matchedRole = tok.role;
+            matchedToken = tok.token;
+            break;
+          }
+          if (parsed?.family?.inviteCode?.toUpperCase() === upper) {
             found = parsed;
             break;
           }
-        } catch {
-          // skip
+        } catch (err: any) {
+          if (err?.message?.includes('invitation')) throw err;
         }
       }
     }
@@ -274,14 +295,14 @@ export async function joinFamilyByInviteCode(
 
   if (!found) {
     try {
-      const res = await fetch(`/api/workspaces/invite/${encodeURIComponent(clean)}`);
+      const res = await fetch(`/api/workspaces/invite/${encodeURIComponent(upper)}`);
       if (res.ok) found = (await res.json()) as FamilyWorkspace;
     } catch {
       // ignore
     }
   }
 
-  if (!found) throw new Error('No family found for that invite code.');
+  if (!found) throw new Error('No group or family found for that invite code.');
 
   if (!found.members.some((m) => m.userId === user.id || m.email === user.email)) {
     const newMember: FamilyMember = {
@@ -289,27 +310,84 @@ export async function joinFamilyByInviteCode(
       familyId: found.family.id,
       userId: user.id,
       name: user.name,
-      relation,
-      role: 'adult',
+      relation: found.family.workspaceType === 'friends' ? 'Friend' : relation,
+      role: matchedRole,
       email: user.email,
       color: MEMBER_COLORS[found.members.length % MEMBER_COLORS.length],
       initials: getInitials(user.name),
       joinedAt: new Date().toISOString(),
     };
-    found = { ...found, members: [...found.members, newMember] };
+    found = {
+      ...found,
+      members: [...found.members, newMember],
+      family: matchedToken
+        ? {
+            ...found.family,
+            inviteTokens: (found.family.inviteTokens || []).map((t) =>
+              t.token === matchedToken
+                ? { ...t, acceptedByUserIds: Array.from(new Set([...t.acceptedByUserIds, user.id])) }
+                : t
+            ),
+          }
+        : found.family,
+    };
     saveFamilyWorkspace(found);
   }
   return found;
 }
 
+export function createInviteToken(
+  createdByMemberId: string,
+  options: { email?: string; role?: FamilyMember['role']; expiresInDays?: number; label?: string } = {}
+) {
+  const bytes = new Uint8Array(6);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 6; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  const token = 'INV-' + Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+  const expiresAt = new Date(Date.now() + (options.expiresInDays || 7) * 86400000).toISOString();
+  return {
+    token,
+    email: options.email?.trim() || undefined,
+    role: options.role || 'adult',
+    createdByMemberId,
+    createdAt: new Date().toISOString(),
+    expiresAt,
+    revoked: false,
+    acceptedByUserIds: [] as string[],
+    label: options.label?.trim() || undefined,
+  };
+}
+
+export function listLocalWorkspaces(): FamilyWorkspace[] {
+  const list: FamilyWorkspace[] = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (key?.startsWith(KEY_WORKSPACE_PREFIX)) {
+      try {
+        const ws = JSON.parse(localStorage.getItem(key) || '') as FamilyWorkspace;
+        if (ws?.family?.id) list.push(ws);
+      } catch {
+        // skip
+      }
+    }
+  }
+  return list;
+}
+
 export function createNewFamilyWorkspace(params: {
   name: string;
+  workspaceType?: 'family' | 'friends';
+  groupCategory?: Family['groupCategory'];
   city?: string;
   currencySymbol?: string;
   creator: UserAccount;
   members: { name: string; relation: string; role: FamilyMember['role']; birthday?: string }[];
 }): FamilyWorkspace {
-  const familyId = generateId('fam');
+  const isFriends = params.workspaceType === 'friends';
+  const familyId = generateId(isFriends ? 'frd' : 'fam');
   const now = new Date().toISOString();
 
   const builtMembers: FamilyMember[] = params.members.map((m, idx) => ({
@@ -318,7 +396,7 @@ export function createNewFamilyWorkspace(params: {
     userId: idx === 0 ? params.creator.id : undefined,
     email: idx === 0 ? params.creator.email : undefined,
     name: m.name.trim(),
-    relation: m.relation.trim() || 'Member',
+    relation: m.relation.trim() || (isFriends ? 'Friend' : 'Member'),
     role: idx === 0 ? 'admin' : m.role,
     isPrimaryAdmin: idx === 0,
     birthday: m.birthday || undefined,
@@ -330,7 +408,11 @@ export function createNewFamilyWorkspace(params: {
   const family: Family = {
     id: familyId,
     name: params.name.trim(),
+    workspaceType: isFriends ? 'friends' : 'family',
+    groupCategory: params.groupCategory || (isFriends ? 'college' : 'family'),
     inviteCode: generateInviteCode(params.name),
+    inviteTokens: [],
+    showTimetableInFriends: false,
     city: params.city?.trim() || undefined,
     currency: params.currencySymbol === '$' ? 'USD' : params.currencySymbol === '€' ? 'EUR' : 'INR',
     currencySymbol: params.currencySymbol || '₹',
@@ -338,12 +420,12 @@ export function createNewFamilyWorkspace(params: {
     primaryAdminMemberId: builtMembers[0].id,
     createdAt: now,
     permissions: {
-      childrenCanViewFinance: false,
+      childrenCanViewFinance: isFriends,
       childrenCanViewVault: false,
       childrenCanCreateSharedEvents: true,
       parentsCanViewChildPersonalEvents: false,
-      parentsCanViewChildTimetable: true,
-      parentsCanManageChildLocation: true,
+      parentsCanViewChildTimetable: !isFriends,
+      parentsCanManageChildLocation: !isFriends,
       adultsCanManageBudget: true,
     },
   };
@@ -372,7 +454,9 @@ export function createNewFamilyWorkspace(params: {
         id: generateId('ann'),
         familyId,
         title: `Welcome to ${family.name}`,
-        message: 'Add your first shared event, personal timetable, or family reminder to get started.',
+        message: isFriends
+          ? 'Coordinate plans, trips, split expenses, polls, and friendly challenges here — completely separate from your Family workspace.'
+          : 'Add your first shared event, personal timetable, or family reminder to get started.',
         authorMemberId: builtMembers[0].id,
         pinned: true,
         acknowledgedByIds: [builtMembers[0].id],
@@ -380,17 +464,22 @@ export function createNewFamilyWorkspace(params: {
       },
     ],
     polls: [],
+    challenges: [],
+    trips: [],
     readNotificationIds: [],
     notificationPreferences: {
       calendar: true,
       tasks: true,
       birthdays: true,
-      sos: true,
+      sos: !isFriends,
       requests: true,
       polls: true,
       expenses: true,
-      documents: true,
+      documents: !isFriends,
       announcements: true,
+      challenges: true,
+      trips: true,
+      analogSunset: true,
     },
     widgetOrder: DEFAULT_WIDGETS,
     aiHistory: [],

@@ -322,6 +322,11 @@ export const CalendarHome: React.FC<CalendarHomeProps> = ({
     for (let d = 1; d <= total; d++) {
       arr.push({ date: `${fy}-${String(fm).padStart(2, '0')}-${String(d).padStart(2, '0')}`, day: d });
     }
+    // Pad trailing cells so the final week row is always complete (exact 4, 5, or 6 rows)
+    const remainder = arr.length % 7;
+    if (remainder !== 0) {
+      for (let i = 0; i < 7 - remainder; i++) arr.push({ date: null });
+    }
     return arr;
   }, [fy, fm]);
 
@@ -601,66 +606,91 @@ export const CalendarHome: React.FC<CalendarHomeProps> = ({
       {/* Main Split: Calendar + Optional Customizable Widgets */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         <div className={showWidgets ? 'xl:col-span-9' : 'xl:col-span-12'}>
-          {/* MONTH VIEW */}
+          {/* MONTH VIEW — Equal 7 columns, exact 4/5/6 rows, clean non-overlapping hairline borders */}
           {view === 'month' && (
             <Panel className="overflow-hidden">
-              <div className="grid grid-cols-7 border-b border-line bg-bg/60">
-                {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => (
-                  <div key={d} className="py-2 px-2 text-[11px] font-medium text-muted text-center">
-                    {d}
+              <div className="overflow-x-auto">
+                <div className="min-w-[560px]">
+                  <div className="grid grid-cols-[repeat(7,minmax(0,1fr))] border-b border-line bg-subtle/70">
+                    {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, idx) => (
+                      <div
+                        key={d}
+                        className={`py-2.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-muted text-center ${
+                          idx < 6 ? 'border-r border-line/60' : ''
+                        }`}
+                      >
+                        {d}
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-              <div className="grid grid-cols-7 divide-x divide-y divide-line">
-                {monthCells.map((cell, i) => {
-                  if (!cell.date) return <div key={`e-${i}`} className="min-h-[88px] sm:min-h-[108px] bg-bg/30" />;
-                  const items = getItemsForDate(cell.date);
-                  const isToday = cell.date === today;
-                  const conflicts = detectConflictsForDate(data.events, data.timetables, cell.date);
-                  return (
-                    <div
-                      key={cell.date}
-                      onClick={() => { setFocusDate(cell.date!); setView('day'); }}
-                      className={`min-h-[88px] sm:min-h-[108px] p-1.5 cursor-pointer hover:bg-subtle/40 transition flex flex-col ${
-                        isToday ? 'bg-accent-soft/40' : 'bg-surface'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-1">
-                        <span
-                          className={`text-xs font-medium w-6 h-6 inline-flex items-center justify-center rounded-full ${
-                            isToday ? 'bg-accent text-accent-text' : 'text-ink'
+                  <div className="grid grid-cols-[repeat(7,minmax(0,1fr))]">
+                    {monthCells.map((cell, i) => {
+                      const isLastCol = (i + 1) % 7 === 0;
+                      const totalRows = monthCells.length / 7;
+                      const isLastRow = Math.floor(i / 7) === totalRows - 1;
+                      const cellBorder = `${!isLastCol ? 'border-r border-line' : ''} ${!isLastRow ? 'border-b border-line' : ''}`;
+
+                      if (!cell.date) {
+                        return (
+                          <div
+                            key={`e-${i}`}
+                            className={`h-[96px] sm:h-[112px] min-w-0 bg-bg/45 ${cellBorder}`}
+                            aria-hidden="true"
+                          />
+                        );
+                      }
+                      const items = getItemsForDate(cell.date);
+                      const isToday = cell.date === today;
+                      const conflicts = detectConflictsForDate(data.events, data.timetables, cell.date);
+                      return (
+                        <div
+                          key={cell.date}
+                          onClick={() => { setFocusDate(cell.date!); setView('day'); }}
+                          className={`h-[96px] sm:h-[112px] min-w-0 p-1.5 cursor-pointer hover:bg-hoverbg/45 transition flex flex-col overflow-hidden ${cellBorder} ${
+                            isToday ? 'bg-accent-soft/40' : 'bg-surface'
                           }`}
                         >
-                          {cell.day}
-                        </span>
-                        {conflicts.length > 0 && (
-                          <AlertTriangle className="w-3 h-3 text-amberaccent" aria-label="Conflict" />
-                        )}
-                      </div>
-                      <div className="space-y-0.5 overflow-hidden">
-                        {items.slice(0, 3).map((it) => (
-                          <div
-                            key={it.id}
-                            onClick={(ev) => {
-                              if (it.kind === 'event') {
-                                ev.stopPropagation();
-                                setSelectedEvent(it.event);
-                              }
-                            }}
-                            className="flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] leading-tight truncate hover:bg-subtle transition"
-                            style={{ backgroundColor: `${it.color}18` }}
-                          >
-                            <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: it.color }} />
-                            <span className="truncate text-ink font-medium">{it.title}</span>
+                          <div className="flex items-center justify-between mb-1 shrink-0">
+                            <span
+                              className={`text-xs font-medium w-6 h-6 inline-flex items-center justify-center rounded-full shrink-0 ${
+                                isToday ? 'bg-accent text-accent-text font-semibold' : 'text-ink'
+                              }`}
+                            >
+                              {cell.day}
+                            </span>
+                            {conflicts.length > 0 && (
+                              <AlertTriangle className="w-3 h-3 text-amberaccent shrink-0" aria-label="Schedule conflict" />
+                            )}
                           </div>
-                        ))}
-                        {items.length > 3 && (
-                          <div className="text-[10px] text-faint px-1.5">+{items.length - 3} more</div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+                          <div className="space-y-0.5 min-w-0 flex-1 overflow-hidden">
+                            {items.slice(0, 3).map((it) => (
+                              <div
+                                key={it.id}
+                                title={`${it.title} · ${it.time}`}
+                                onClick={(ev) => {
+                                  if (it.kind === 'event') {
+                                    ev.stopPropagation();
+                                    setSelectedEvent(it.event);
+                                  }
+                                }}
+                                className="flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] leading-[1.3] min-w-0 max-w-full overflow-hidden hover:brightness-95 transition"
+                                style={{ backgroundColor: `${it.color}20` }}
+                              >
+                                <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: it.color }} />
+                                <span className="truncate text-ink font-medium min-w-0 flex-1">{it.title}</span>
+                              </div>
+                            ))}
+                            {items.length > 3 && (
+                              <div className="text-[10px] text-muted font-medium px-1.5 pt-0.5 truncate">
+                                +{items.length - 3} more
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             </Panel>
           )}

@@ -4,41 +4,61 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  Compass,
   FolderLock,
+  Gift,
+  GraduationCap,
+  HeartPulse,
   Image as ImageIcon,
+  LayoutGrid,
   MapPin,
   Megaphone,
   Menu,
   Moon,
+  Plus,
+  Search,
   Settings,
   ShieldAlert,
   Sparkles,
   Sun,
+  Trophy,
+  Users,
   Vote,
   Wallet,
   X,
 } from 'lucide-react';
-import type { FamilyMember, FamilyWorkspace, NavSection, ThemeMode, UserAccount } from './types';
+import type { Family, FamilyMember, FamilyWorkspace, NavSection, ThemeMode, UserAccount } from './types';
 import {
   applyTheme,
+  createNewFamilyWorkspace,
   getSavedActiveMemberId,
   getSavedSession,
   getSavedTheme,
+  listLocalWorkspaces,
   loadFamilyWorkspace,
   saveActiveMemberId,
   saveFamilyWorkspace,
+  saveSession,
   signOutAccount,
   updateUserAccount,
 } from './services/storage';
 import { checkAIStatus } from './services/aiAssistant';
-import { buildSampleWorkspace } from './data/sampleFamily';
-import { deriveNotifications, getTodayStr } from './utils/helpers';
+import { buildSampleFriendsWorkspace, buildSampleWorkspace } from './data/sampleFamily';
+import { deriveNotifications, getTodayStr, isFriendsWorkspace } from './utils/helpers';
+import { getMemberSunsetPref, isAnalogSunsetActive } from './utils/analogSunset';
 import { AuthOnboarding } from './components/auth/AuthOnboarding';
 import { CalendarHome } from './components/calendar/CalendarHome';
 import { TasksView } from './components/tasks/TasksView';
 import { TimetableView } from './components/timetable/TimetableView';
 import { MemoriesView } from './components/memories/MemoriesView';
 import { ConnectView } from './components/connect/ConnectView';
+import { ChallengesView } from './components/challenges/ChallengesView';
+import { TripsView } from './components/trips/TripsView';
+import { WishlistView } from './components/wishlist/WishlistView';
+import { HangoutsView } from './components/hangouts/HangoutsView';
+import { EducationView } from './components/education/EducationView';
+import { RoutinesWellbeingView } from './components/wellbeing/RoutinesWellbeingView';
+import { FamilyWallView } from './components/wall/FamilyWallView';
 import { FinancesView } from './components/finances/FinancesView';
 import { VaultView } from './components/vault/VaultView';
 import { AnnouncementsView } from './components/community/AnnouncementsView';
@@ -47,23 +67,40 @@ import { AssistantView } from './components/ai/AssistantView';
 import { VoiceAssistant } from './components/ai/VoiceAssistant';
 import { SettingsView } from './components/settings/SettingsView';
 import { SOSModal } from './components/connect/SOSModal';
-import { AvatarDot, Modal, Pill } from './components/common/UIPrimitives';
+import { UnifiedSearchModal } from './components/common/UnifiedSearchModal';
+import { AvatarDot, Label, Modal, Pill, btnPrimary, btnSecondary, inputCls } from './components/common/UIPrimitives';
 import { FamSyncLogo, FamSyncLogoIcon } from './components/common/FamSyncLogo';
 import { FloatingBee } from './components/common/FloatingBee';
 
-const NAV_ITEMS: { id: NavSection; label: string; icon: React.ReactNode; primaryMobile?: boolean }[] = [
-  { id: 'calendar', label: 'Calendar', icon: <Calendar className="w-4 h-4" />, primaryMobile: true },
-  { id: 'tasks', label: 'Tasks', icon: <CheckCircle2 className="w-4 h-4" />, primaryMobile: true },
-  { id: 'timetable', label: 'Timetable', icon: <Clock className="w-4 h-4" /> },
-  { id: 'memories', label: 'Memories', icon: <ImageIcon className="w-4 h-4" />, primaryMobile: true },
-  { id: 'connect', label: 'Connect', icon: <MapPin className="w-4 h-4" />, primaryMobile: true },
-  { id: 'finances', label: 'Finances', icon: <Wallet className="w-4 h-4" /> },
-  { id: 'vault', label: 'Vault', icon: <FolderLock className="w-4 h-4" /> },
-  { id: 'announcements', label: 'Board', icon: <Megaphone className="w-4 h-4" /> },
-  { id: 'polls', label: 'Polls', icon: <Vote className="w-4 h-4" /> },
-  { id: 'ai', label: 'FamBee', icon: <Sparkles className="w-4 h-4" />, primaryMobile: true },
-  { id: 'settings', label: 'Settings', icon: <Settings className="w-4 h-4" /> },
+type NavGroup = 'COORDINATE' | 'CONNECT' | 'GROW' | 'INTELLIGENCE' | 'PROTECT';
+
+const NAV_ITEMS: { id: NavSection; label: string; group: NavGroup; icon: React.ReactNode; primaryMobile?: boolean; familyOnly?: boolean }[] = [
+  // COORDINATE
+  { id: 'calendar', label: 'Calendar', group: 'COORDINATE', icon: <Calendar className="w-4 h-4" />, primaryMobile: true },
+  { id: 'tasks', label: 'Tasks', group: 'COORDINATE', icon: <CheckCircle2 className="w-4 h-4" />, primaryMobile: true },
+  { id: 'timetable', label: 'Timetable', group: 'COORDINATE', icon: <Clock className="w-4 h-4" /> },
+  { id: 'hangouts', label: 'Hangouts', group: 'COORDINATE', icon: <Users className="w-4 h-4" /> },
+  { id: 'trips', label: 'Trips', group: 'COORDINATE', icon: <Compass className="w-4 h-4" /> },
+  { id: 'finances', label: 'Finances', group: 'COORDINATE', icon: <Wallet className="w-4 h-4" /> },
+  // CONNECT
+  { id: 'wall', label: 'Wall & Awards', group: 'CONNECT', icon: <LayoutGrid className="w-4 h-4" /> },
+  { id: 'memories', label: 'Memories', group: 'CONNECT', icon: <ImageIcon className="w-4 h-4" /> },
+  { id: 'connect', label: 'Connect', group: 'CONNECT', icon: <MapPin className="w-4 h-4" /> },
+  { id: 'announcements', label: 'Board', group: 'CONNECT', icon: <Megaphone className="w-4 h-4" /> },
+  { id: 'polls', label: 'Polls', group: 'CONNECT', icon: <Vote className="w-4 h-4" /> },
+  { id: 'wishlist', label: 'Wishlist', group: 'CONNECT', icon: <Gift className="w-4 h-4" /> },
+  // GROW
+  { id: 'challenges', label: 'Challenges & Goals', group: 'GROW', icon: <Trophy className="w-4 h-4" />, primaryMobile: true },
+  { id: 'education', label: 'Education', group: 'GROW', icon: <GraduationCap className="w-4 h-4" /> },
+  { id: 'routines', label: 'Routines', group: 'GROW', icon: <HeartPulse className="w-4 h-4" /> },
+  // INTELLIGENCE
+  { id: 'ai', label: 'FamBee', group: 'INTELLIGENCE', icon: <Sparkles className="w-4 h-4" />, primaryMobile: true },
+  // PROTECT
+  { id: 'vault', label: 'Vault', group: 'PROTECT', icon: <FolderLock className="w-4 h-4" />, familyOnly: true },
+  { id: 'settings', label: 'Settings', group: 'PROTECT', icon: <Settings className="w-4 h-4" /> },
 ];
+
+const NAV_GROUPS: NavGroup[] = ['COORDINATE', 'CONNECT', 'GROW', 'INTELLIGENCE', 'PROTECT'];
 
 export const App: React.FC = () => {
   const [booting, setBooting] = useState(true);
@@ -98,6 +135,11 @@ export const App: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [sosOpen, setSosOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [workspaces, setWorkspaces] = useState<FamilyWorkspace[]>([]);
+  const [newGroupOpen, setNewGroupOpen] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [newGroupCategory, setNewGroupCategory] = useState<Family['groupCategory']>('college');
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' | 'info' } | null>(null);
 
   const showToast = (msg: string, type: 'success' | 'error' | 'info' = 'success') => {
@@ -115,6 +157,18 @@ export const App: React.FC = () => {
       return () => mq.removeEventListener('change', listener);
     }
   }, [theme]);
+
+  // Unified Search keyboard shortcut (Cmd/Ctrl+K)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   // Initial session hydration
   useEffect(() => {
@@ -158,6 +212,23 @@ export const App: React.FC = () => {
     return workspace.members.find((m) => m.id === activeMemberId) || workspace.members[0] || null;
   }, [workspace, activeMemberId]);
 
+  // Analog Sunset runtime theme check (Family workspace only)
+  useEffect(() => {
+    const evaluate = () => {
+      if (!workspace || !viewer || isFriendsWorkspace(workspace.family)) {
+        document.documentElement.removeAttribute('data-analog-sunset');
+        return;
+      }
+      const pref = getMemberSunsetPref(workspace.analogSunset, viewer.id);
+      const active = isAnalogSunsetActive(pref);
+      if (active) document.documentElement.setAttribute('data-analog-sunset', 'true');
+      else document.documentElement.removeAttribute('data-analog-sunset');
+    };
+    evaluate();
+    const id = window.setInterval(evaluate, 60000);
+    return () => window.clearInterval(id);
+  }, [workspace, viewer]);
+
   const notifications = useMemo(() => {
     if (!workspace || !viewer) return [];
     return deriveNotifications(workspace, viewer, getTodayStr());
@@ -170,8 +241,56 @@ export const App: React.FC = () => {
       if (!prev) return prev;
       const next = updater(prev);
       saveFamilyWorkspace(next);
+      setWorkspaces((all) => all.map((w) => (w.family.id === next.family.id ? next : w)));
       return next;
     });
+  };
+
+  const switchToWorkspace = (targetWs: FamilyWorkspace) => {
+    setWorkspace(targetWs);
+    const savedMem = getSavedActiveMemberId(targetWs.family.id);
+    const matchUser = user ? targetWs.members.find((m) => m.userId === user.id || m.email === user.email) : undefined;
+    const nextMemId =
+      (savedMem && targetWs.members.some((m) => m.id === savedMem) ? savedMem : undefined) ||
+      matchUser?.id ||
+      targetWs.members[0]?.id ||
+      '';
+    setActiveMemberId(nextMemId);
+    if (nextMemId) saveActiveMemberId(targetWs.family.id, nextMemId);
+    if (user && user.id !== 'demo-user') {
+      saveSession({ ...user, activeFamilyId: targetWs.family.id }, targetWs.family.id);
+    }
+    if (isFriendsWorkspace(targetWs.family) && section === 'vault') {
+      setSection('calendar');
+    }
+    setSection('calendar');
+    showToast(`Switched to ${targetWs.family.name} (${isFriendsWorkspace(targetWs.family) ? 'Friends' : 'Family'}).`, 'info');
+  };
+
+  const handleCreateFriendsGroup = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !newGroupName.trim()) return;
+    const created = createNewFamilyWorkspace({
+      name: newGroupName.trim(),
+      workspaceType: 'friends',
+      groupCategory: newGroupCategory,
+      creator: user,
+      members: [{ name: user.name, relation: 'Admin', role: 'admin' }],
+    });
+    saveFamilyWorkspace(created);
+    setWorkspaces((prev) => [...prev, created]);
+    if (user.id !== 'demo-user') {
+      const updatedUser: UserAccount = {
+        ...user,
+        familyIds: Array.from(new Set([...user.familyIds, created.family.id])),
+        activeFamilyId: created.family.id,
+      };
+      setUser(updatedUser);
+      updateUserAccount(updatedUser).catch(() => {});
+    }
+    setNewGroupName('');
+    setNewGroupOpen(false);
+    switchToWorkspace(created);
   };
 
   const handleToggleTheme = () => {
@@ -189,6 +308,8 @@ export const App: React.FC = () => {
     }
     if (loaded) {
       setWorkspace(loaded);
+      const localOthers = listLocalWorkspaces().filter((w) => w.family.id !== loaded!.family.id && (signedUser.familyIds.includes(w.family.id) || w.members.some((m) => m.userId === signedUser.id)));
+      setWorkspaces([loaded, ...localOthers]);
       const mem = loaded.members.find((m) => m.userId === signedUser.id) || loaded.members[0];
       setActiveMemberId(mem?.id || '');
       if (mem) saveActiveMemberId(loaded.family.id, mem.id);
@@ -201,17 +322,19 @@ export const App: React.FC = () => {
       id: 'demo-user',
       name: 'Ananya',
       email: 'demo@famsync.local',
-      familyIds: ['family-sample-kapoor'],
+      familyIds: ['family-sample-kapoor', 'friends-sample-college'],
       activeFamilyId: 'family-sample-kapoor',
       provider: 'local',
       createdAt: new Date().toISOString(),
     };
-    const sample = buildSampleWorkspace(demoUser.id);
+    const sampleFamily = buildSampleWorkspace(demoUser.id);
+    const sampleFriends = buildSampleFriendsWorkspace(demoUser.id);
     setUser(demoUser);
-    setWorkspace(sample);
-    setActiveMemberId(sample.members[0].id);
+    setWorkspaces([sampleFamily, sampleFriends]);
+    setWorkspace(sampleFamily);
+    setActiveMemberId(sampleFamily.members[0].id);
     setSection('calendar');
-    showToast('Loaded sample workspace (Rao Family). Switch profiles in the sidebar to preview parent & child views.', 'info');
+    showToast('Loaded sample Family & Friends workspaces. Switch anytime from the sidebar.', 'info');
   };
 
   const handleSignOut = async () => {
@@ -265,9 +388,17 @@ export const App: React.FC = () => {
   }
 
   const isChildView = viewer.role === 'child';
+  const isFriends = isFriendsWorkspace(workspace.family);
+  const visibleNavItems = NAV_ITEMS.filter((item) => {
+    if (isFriends && item.familyOnly) return false;
+    if (isFriends && item.id === 'timetable' && !workspace.family.showTimetableInFriends) return false;
+    return true;
+  });
+
+  const allAvailableWorkspaces = workspaces.length > 0 ? workspaces : [workspace];
 
   return (
-    <div className={`relative min-h-screen bg-bg text-ink flex flex-col ${isChildView ? 'role-child' : ''}`}>
+    <div className={`relative min-h-screen bg-bg text-ink flex flex-col ${isChildView && !isFriends ? 'role-child' : ''} ${isFriends ? 'ws-friends' : ''}`}>
       {/* Restored Signature Floating Honey Bee companion behind all interactive UI */}
       <FloatingBee enabled={beeEnabled} />
 
@@ -286,12 +417,13 @@ export const App: React.FC = () => {
             className="flex items-center rounded-xl focus-visible:outline-none"
             aria-label="FamSync Home"
           >
-            <FamSyncLogo iconSize={30} tagline="The Pack" />
+            <FamSyncLogo iconSize={30} tagline={isFriends ? 'My Circle' : 'The Pack'} />
           </button>
           {workspace.family.isSample && (
             <Pill tone="amber" className="hidden xl:inline-flex">Sample</Pill>
           )}
-          {isChildView && <Pill tone="blue" className="hidden sm:inline-flex">Member</Pill>}
+          {isFriends && <Pill tone="blue" className="hidden sm:inline-flex">Friends</Pill>}
+          {!isFriends && isChildView && <Pill tone="blue" className="hidden sm:inline-flex">Member</Pill>}
         </div>
 
         {/* Center: Intentional FamSync Brand Signature with Delicate Flanking Honeycomb Details */}
@@ -328,7 +460,7 @@ export const App: React.FC = () => {
                 Fam<span className="text-accent">Sync</span>
               </span>
               <span className="text-[9.5px] font-medium uppercase tracking-[0.22em] text-muted mt-1 group-hover:text-ink/80 transition-colors duration-300">
-                One Family · One Hive
+                {isFriends ? 'Friends · My Circle' : 'One Family · One Hive'}
               </span>
             </span>
 
@@ -352,11 +484,21 @@ export const App: React.FC = () => {
         {/* Right Controls */}
         <div className="flex items-center gap-1.5 shrink-0">
           <button
-            onClick={() => setSosOpen(true)}
-            className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-danger-soft text-danger text-xs font-medium border border-danger/20"
+            onClick={() => setSearchOpen(true)}
+            className="p-2 rounded-xl border border-transparent hover:border-line hover:bg-hoverbg text-muted hover:text-ink transition"
+            aria-label="Search workspace"
+            title={`Search ${workspace.family.name} (Cmd/Ctrl+K)`}
           >
-            <ShieldAlert className="w-3.5 h-3.5" /> SOS
+            <Search className="w-4 h-4" />
           </button>
+          {!isFriends && (
+            <button
+              onClick={() => setSosOpen(true)}
+              className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-danger-soft text-danger text-xs font-medium border border-danger/20"
+            >
+              <ShieldAlert className="w-3.5 h-3.5" /> SOS
+            </button>
+          )}
           <button
             onClick={() => setNotifOpen(true)}
             className="relative p-2 rounded-xl border border-transparent hover:border-line hover:bg-hoverbg text-muted hover:text-ink transition"
@@ -391,40 +533,81 @@ export const App: React.FC = () => {
 
       <div className="relative z-10 flex flex-1 min-h-0">
         {/* Desktop Minimal Sidebar */}
-        <aside className="hidden lg:flex flex-col w-[222px] shrink-0 border-r border-line bg-subtle/50 sticky top-14 h-[calc(100vh-3.5rem)] px-3 py-4">
-          <div className="px-2.5 pb-2 text-[10.5px] font-medium uppercase tracking-[0.06em] text-faint truncate">
-            {workspace.family.name}
+        <aside className="hidden lg:flex flex-col w-[232px] shrink-0 border-r border-line bg-subtle/50 sticky top-14 h-[calc(100vh-3.5rem)] px-3 py-3.5">
+          {/* Workspace Switcher: Family (The Pack) vs Friends (My Circle) */}
+          <div className="mb-3 space-y-1">
+            <div className="flex items-center justify-between px-2">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-faint">Workspace</span>
+              <button
+                onClick={() => setNewGroupOpen(true)}
+                className="text-[10px] font-medium text-accent hover:underline inline-flex items-center gap-0.5"
+                title="Create a new Friend group"
+              >
+                <Plus className="w-3 h-3" /> Group
+              </button>
+            </div>
+            <div className="relative">
+              <select
+                value={workspace.family.id}
+                onChange={(e) => {
+                  const found = allAvailableWorkspaces.find((w) => w.family.id === e.target.value);
+                  if (found) switchToWorkspace(found);
+                }}
+                className="w-full px-2.5 py-1.5 rounded-xl bg-surface border border-line text-xs font-semibold text-ink outline-none focus:border-accent cursor-pointer"
+                aria-label="Switch workspace"
+              >
+                {allAvailableWorkspaces.map((w) => (
+                  <option key={w.family.id} value={w.family.id}>
+                    {isFriendsWorkspace(w.family) ? `Friends · ${w.family.name}` : `Family · ${w.family.name}`}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
-          <nav className="flex-1 space-y-0.5 overflow-y-auto">
-            {NAV_ITEMS.map((item) => {
-              const active = section === item.id;
+
+          <nav className="flex-1 space-y-3 overflow-y-auto pr-0.5">
+            {NAV_GROUPS.map((grp) => {
+              const items = visibleNavItems.filter((i) => i.group === grp);
+              if (items.length === 0) return null;
               return (
-                <button
-                  key={item.id}
-                  onClick={() => setSection(item.id)}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium border transition ${
-                    active
-                      ? 'bg-accent-soft text-ink border-accent/25 shadow-xs'
-                      : 'text-muted border-transparent hover:text-ink hover:bg-hoverbg/70'
-                  }`}
-                  aria-current={active ? 'page' : undefined}
-                >
-                  <span className={active ? 'text-accent' : ''}>{item.icon}</span>
-                  <span>{item.label}</span>
-                </button>
+                <div key={grp} className="space-y-0.5">
+                  <div className="px-2.5 pb-1 text-[9.5px] font-semibold uppercase tracking-[0.1em] text-faint">
+                    {grp}
+                  </div>
+                  {items.map((item) => {
+                    const active = section === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        onClick={() => setSection(item.id)}
+                        className={`w-full flex items-center gap-2.5 px-3 py-1.5 rounded-xl text-[12.5px] font-medium border transition ${
+                          active
+                            ? 'bg-accent-soft text-ink border-accent/25 shadow-xs'
+                            : 'text-muted border-transparent hover:text-ink hover:bg-hoverbg/70'
+                        }`}
+                        aria-current={active ? 'page' : undefined}
+                      >
+                        <span className={active ? 'text-accent' : ''}>{item.icon}</span>
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               );
             })}
           </nav>
 
-          {/* SOS Quick Button & Active Member Switcher */}
+          {/* SOS Quick Button (Family workspace) & Active Member Switcher */}
           <div className="pt-3 border-t border-line space-y-2.5">
-            <button
-              onClick={() => setSosOpen(true)}
-              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-danger-soft text-danger text-xs font-semibold hover:opacity-90 transition"
-            >
-              <ShieldAlert className="w-3.5 h-3.5" />
-              Emergency SOS
-            </button>
+            {!isFriends && (
+              <button
+                onClick={() => setSosOpen(true)}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-danger-soft text-danger text-xs font-semibold hover:opacity-90 transition"
+              >
+                <ShieldAlert className="w-3.5 h-3.5" />
+                Emergency SOS
+              </button>
+            )}
 
             <div className="flex items-center gap-2 px-2 py-1.5 rounded-xl bg-bg border border-line">
               <AvatarDot initials={viewer.initials} color={viewer.color} size="sm" />
@@ -473,6 +656,9 @@ export const App: React.FC = () => {
           {section === 'memories' && (
             <MemoriesView data={workspace} viewer={viewer} onUpdate={handleUpdateWorkspace} onToast={showToast} />
           )}
+          {section === 'wall' && (
+            <FamilyWallView data={workspace} viewer={viewer} onNavigate={setSection} />
+          )}
           {section === 'connect' && (
             <ConnectView
               data={workspace}
@@ -482,10 +668,28 @@ export const App: React.FC = () => {
               onToast={showToast}
             />
           )}
+          {section === 'hangouts' && (
+            <HangoutsView data={workspace} viewer={viewer} onUpdate={handleUpdateWorkspace} onToast={showToast} />
+          )}
+          {section === 'wishlist' && (
+            <WishlistView data={workspace} viewer={viewer} onUpdate={handleUpdateWorkspace} onToast={showToast} />
+          )}
+          {section === 'challenges' && (
+            <ChallengesView data={workspace} viewer={viewer} onUpdate={handleUpdateWorkspace} onToast={showToast} />
+          )}
+          {section === 'trips' && (
+            <TripsView data={workspace} viewer={viewer} onUpdate={handleUpdateWorkspace} onNavigate={setSection} onToast={showToast} />
+          )}
+          {section === 'education' && (
+            <EducationView data={workspace} viewer={viewer} onUpdate={handleUpdateWorkspace} onToast={showToast} />
+          )}
+          {section === 'routines' && (
+            <RoutinesWellbeingView data={workspace} viewer={viewer} onUpdate={handleUpdateWorkspace} onToast={showToast} />
+          )}
           {section === 'finances' && (
             <FinancesView data={workspace} viewer={viewer} onUpdate={handleUpdateWorkspace} onToast={showToast} />
           )}
-          {section === 'vault' && (
+          {section === 'vault' && !isFriends && (
             <VaultView data={workspace} user={user} viewer={viewer} onUpdate={handleUpdateWorkspace} onToast={showToast} />
           )}
           {section === 'announcements' && (
@@ -533,8 +737,8 @@ export const App: React.FC = () => {
       </div>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-16 bg-surface/95 backdrop-blur-md border-t border-line grid grid-cols-5 px-1">
-        {NAV_ITEMS.filter((n) => n.primaryMobile).map((item) => {
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-16 bg-surface/95 backdrop-blur-md border-t border-line grid grid-cols-4 px-1">
+        {visibleNavItems.filter((n) => n.primaryMobile).map((item) => {
           const active = section === item.id;
           return (
             <button
@@ -565,7 +769,32 @@ export const App: React.FC = () => {
               </button>
             </div>
             <div className="flex-1 overflow-y-auto py-3 space-y-0.5">
-              {NAV_ITEMS.map((item) => (
+              <div className="px-2 pb-2 mb-2 border-b border-line space-y-1.5">
+                <select
+                  value={workspace.family.id}
+                  onChange={(e) => {
+                    const found = allAvailableWorkspaces.find((w) => w.family.id === e.target.value);
+                    if (found) {
+                      switchToWorkspace(found);
+                      setMobileMenuOpen(false);
+                    }
+                  }}
+                  className="w-full px-2.5 py-2 rounded-xl border border-line bg-bg text-xs font-semibold text-ink"
+                >
+                  {allAvailableWorkspaces.map((w) => (
+                    <option key={w.family.id} value={w.family.id}>
+                      {isFriendsWorkspace(w.family) ? `Friends · ${w.family.name}` : `Family · ${w.family.name}`}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  onClick={() => { setMobileMenuOpen(false); setNewGroupOpen(true); }}
+                  className="w-full text-left text-[11px] font-medium text-accent px-1 inline-flex items-center gap-1"
+                >
+                  <Users className="w-3 h-3" /> + New Friend Group
+                </button>
+              </div>
+              {visibleNavItems.map((item) => (
                 <button
                   key={item.id}
                   onClick={() => {
@@ -661,15 +890,66 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* SOS Modal */}
-      <SOSModal
-        open={sosOpen}
-        onClose={() => setSosOpen(false)}
+      {/* SOS Modal (Family workspace only) */}
+      {!isFriends && (
+        <SOSModal
+          open={sosOpen}
+          onClose={() => setSosOpen(false)}
+          data={workspace}
+          viewer={viewer}
+          onUpdate={handleUpdateWorkspace}
+          onToast={showToast}
+        />
+      )}
+
+      {/* Unified Workspace-Scoped Search (Cmd/Ctrl+K) */}
+      <UnifiedSearchModal
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
         data={workspace}
         viewer={viewer}
-        onUpdate={handleUpdateWorkspace}
-        onToast={showToast}
+        onNavigate={setSection}
       />
+
+      {/* Create New Friends Group Modal */}
+      <Modal
+        open={newGroupOpen}
+        onClose={() => setNewGroupOpen(false)}
+        title="Create a Friend Group"
+        subtitle="Friends groups are completely isolated from your Family Vault, GPS, finances, and private events."
+      >
+        <form onSubmit={handleCreateFriendsGroup} className="space-y-3">
+          <div>
+            <Label>Group name</Label>
+            <input
+              className={inputCls}
+              value={newGroupName}
+              onChange={(e) => setNewGroupName(e.target.value)}
+              placeholder="e.g., College Friends, Gym Buddies, Travel Crew"
+              required
+            />
+          </div>
+          <div>
+            <Label>Category</Label>
+            <select
+              className={inputCls}
+              value={newGroupCategory}
+              onChange={(e) => setNewGroupCategory(e.target.value as Family['groupCategory'])}
+            >
+              <option value="college">College Friends</option>
+              <option value="school">School Friends</option>
+              <option value="gym">Gym Buddies</option>
+              <option value="gaming">Gaming Squad</option>
+              <option value="travel">Travel Group</option>
+              <option value="custom">Custom Group</option>
+            </select>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setNewGroupOpen(false)} className={btnSecondary}>Cancel</button>
+            <button type="submit" className={btnPrimary}>Create Group</button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Minimal Toast */}
       {toast && (

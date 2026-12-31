@@ -2,6 +2,7 @@ import type {
   AIChatMessage,
   AIDataCard,
   AIProposedAction,
+  ChallengeOrGoal,
   ExpenseCategory,
   FamilyMember,
   FamilyPoll,
@@ -27,7 +28,22 @@ import {
   getMonthStr,
   getTodayStr,
   getUpcomingBirthdays,
+  isFriendsWorkspace,
 } from '../utils/helpers.ts';
+import {
+  buildDefaultMilestones,
+  computeMilestonesAfterProgress,
+  computePeriodEndDate,
+  getChallengeLeaderboard,
+  getCombinedGoalProgress,
+} from '../utils/challenges.ts';
+import { computeSimplifiedSettlements } from '../utils/financeSplits.ts';
+import {
+  findCommonFreeSlots,
+  getVisibleWishlistItems,
+  getWorkloadDistribution,
+  searchDecisions,
+} from '../utils/intelligence.ts';
 
 export interface AssistantReply {
   reply: string;
@@ -41,7 +57,14 @@ export const SECTION_LABELS: Record<NavSection, string> = {
   tasks: 'Tasks',
   timetable: 'Timetable',
   memories: 'Memories',
+  wall: 'Family Wall',
   connect: 'Connect',
+  hangouts: 'Hangouts',
+  wishlist: 'Wishlist',
+  challenges: 'Challenges',
+  trips: 'Trips',
+  education: 'Education',
+  routines: 'Routines',
   finances: 'Finances',
   vault: 'Vault',
   announcements: 'Board',
@@ -52,32 +75,60 @@ export const SECTION_LABELS: Record<NavSection, string> = {
 
 export const SECTION_EXAMPLES: Record<NavSection, string[]> = {
   calendar: [
-    'Add a dentist appointment on Friday at 5 PM',
-    'What is everyone doing tomorrow?',
-    'Are there any calendar conflicts?',
+    'Create an event for cleaning my bike next Sunday at 5 PM',
+    'Find a time when everyone is free today',
+    'Summarize my family today',
   ],
   tasks: [
     'Assign grocery shopping for tomorrow',
+    'Who has the lightest workload?',
     'Show my pending tasks',
-    'Add a shared task to tidy the living room',
   ],
   timetable: [
     'Add mathematics class on Monday and Wednesday from 10 to 11 AM',
-    'Add gym on Tuesday and Thursday from 7 to 8 AM',
     'Show weekly schedule conflicts',
   ],
   memories: [
     'Find all pictures from our last trip',
     'Show memories from last year',
   ],
+  wall: [
+    'Summarize my family today',
+    'Show upcoming birthdays',
+  ],
   connect: [
     'Show the current availability of everyone',
     'Request a pickup from college at 5 PM',
   ],
+  hangouts: [
+    'Find a time when everyone is free today',
+    'What did we decide about weekend lunch?',
+  ],
+  wishlist: [
+    'Add a MacBook to my wishlist',
+    'Show unclaimed wishlist items',
+  ],
+  challenges: [
+    'Create a weekly 50,000 step challenge',
+    'Create a yearly goal to read 12 books',
+    'Show my active challenges',
+  ],
+  trips: [
+    'Summarize upcoming trips',
+    'What is happening this week?',
+  ],
+  education: [
+    'Show upcoming exams',
+    'What is everyone doing tomorrow?',
+  ],
+  routines: [
+    'Summarize my family today',
+    'Show my pending tasks',
+  ],
   finances: [
     'Record an expense of 3000 rupees for electricity',
     'How much did we spend this month?',
-    'Show upcoming bills',
+    'Who owes whom?',
   ],
   vault: [
     'Find my driving licence',
@@ -86,20 +137,20 @@ export const SECTION_EXAMPLES: Record<NavSection, string[]> = {
   ],
   announcements: [
     'Post an announcement about the family meeting tomorrow',
-    'Summarize recent announcements',
+    'What did we decide?',
   ],
   polls: [
     'Create a poll asking everyone where they want to go this weekend',
-    'Show active family polls',
+    'What did we decide?',
   ],
   ai: [
-    'What is everyone doing tomorrow?',
-    'Show upcoming birthdays',
-    'How much did we spend this month?',
+    'Summarize my family today',
+    'Find a time when everyone is free today',
+    'What did we decide?',
   ],
   settings: [
+    'Summarize my family today',
     'Show upcoming birthdays',
-    'What is everyone doing today?',
   ],
 };
 
@@ -144,10 +195,12 @@ export function buildAuthorizedContext(
     .filter(Boolean)
     .slice(0, 50);
 
-  const visibleDocs = ws.documents
-    .filter((d) => canViewVaultDoc(d, viewer, ws.family))
-    .slice(0, 30)
-    .map((d) => ({ id: d.id, title: d.title, category: d.category, fileName: d.fileName, expiryDate: d.expiryDate }));
+  const visibleDocs = isFriendsWorkspace(ws.family)
+    ? []
+    : ws.documents
+        .filter((d) => canViewVaultDoc(d, viewer, ws.family))
+        .slice(0, 30)
+        .map((d) => ({ id: d.id, title: d.title, category: d.category, fileName: d.fileName, expiryDate: d.expiryDate }));
 
   const visibleTimetables = ws.timetables
     .filter(
@@ -202,6 +255,25 @@ export function buildAuthorizedContext(
     polls: ws.polls.slice(0, 10).map((p) => ({ question: p.question, closed: p.closed, deadline: p.deadline })),
     memories: visibleMemories,
     documents: visibleDocs,
+    challenges: (ws.challenges || []).slice(0, 20).map((c) => ({
+      id: c.id,
+      title: c.title,
+      mode: c.mode,
+      category: c.category,
+      targetValue: c.targetValue,
+      unit: c.unit,
+      endDate: c.endDate,
+      status: c.status,
+    })),
+    trips: (ws.trips || []).slice(0, 10).map((t) => ({
+      id: t.id,
+      title: t.title,
+      destination: t.destination,
+      startDate: t.startDate,
+      endDate: t.endDate,
+      status: t.status,
+    })),
+    workspaceType: ws.family.workspaceType || 'family',
     financeAuthorized: allowFinance,
     expenseSummary: allowFinance ? computeMonthlyExpenses(ws, month) : null,
     subscriptionsSummary: allowFinance ? computeSubscriptionTotals(ws.subscriptions) : null,
@@ -261,6 +333,23 @@ export function executeProposedAIAction(
       if (viewer.role === 'child' && isShared && !prev.family.permissions.childrenCanCreateSharedEvents) {
         return { next: prev, ok: false, message: 'You do not have permission to create shared family events.' };
       }
+      const evTitle = String(p.title || 'Event').trim();
+      const evDate = String(p.date || today);
+      const evStart = String(p.startTime || '18:00');
+      const evEnd = String(p.endTime || '19:00');
+
+      // Duplicate guard: retrying the same confirmed command must never double-create
+      const duplicate = prev.events.find(
+        (e) =>
+          !e.cancelled &&
+          e.title.toLowerCase() === evTitle.toLowerCase() &&
+          e.date === evDate &&
+          e.startTime === evStart
+      );
+      if (duplicate) {
+        return { next: prev, ok: true, message: `"${duplicate.title}" is already on your Calendar.` };
+      }
+
       const next: FamilyWorkspace = {
         ...prev,
         events: [
@@ -268,10 +357,11 @@ export function executeProposedAIAction(
           {
             id: generateId('ev'),
             familyId: prev.family.id,
-            title: String(p.title || 'Family Event'),
-            date: String(p.date || today),
-            startTime: String(p.startTime || '18:00'),
-            endTime: String(p.endTime || '19:00'),
+            title: evTitle,
+            description: p.description ? String(p.description) : undefined,
+            date: evDate,
+            startTime: evStart,
+            endTime: evEnd,
             location: p.location ? String(p.location) : undefined,
             category: p.category || 'family',
             visibility: p.visibility || 'family',
@@ -287,7 +377,81 @@ export function executeProposedAIAction(
           },
         ],
       };
-      return { next, ok: true, message: `Added "${p.title || 'event'}" to Calendar.` };
+      return { next, ok: true, message: `Added "${evTitle}" to Calendar.` };
+    }
+
+    case 'add_challenge': {
+      const targetValue = Number(p.targetValue) || 10;
+      const startDate = String(p.startDate || today);
+      const duration = (p.duration || 'weekly') as ChallengeOrGoal['duration'];
+      const endDate = String(p.endDate || computePeriodEndDate(startDate, duration));
+      const perId = generateId('per');
+      const created: ChallengeOrGoal = {
+        id: generateId('ch'),
+        familyId: prev.family.id,
+        mode: p.mode === 'goal' ? 'goal' : 'challenge',
+        title: String(p.title || 'New Challenge'),
+        description: p.description ? String(p.description) : undefined,
+        category: p.category || 'custom',
+        format: p.format || (p.mode === 'goal' ? 'collaborative' : 'individual'),
+        duration,
+        recurrence: p.recurrence || 'none',
+        startDate,
+        endDate,
+        participantMemberIds: Array.isArray(p.participantMemberIds) && p.participantMemberIds.length
+          ? p.participantMemberIds
+          : prev.members.map((m) => m.id),
+        targetValue,
+        unit: String(p.unit || 'points'),
+        metricMode: 'sum',
+        winningCriteria: `Reach ${targetValue} ${p.unit || 'points'}`,
+        reward: String(p.reward || 'Friendly celebration'),
+        verificationMethod: 'manual',
+        reminderDay: p.reminderDay ? String(p.reminderDay) : undefined,
+        currentPeriodId: perId,
+        periods: [{ id: perId, label: `${startDate.slice(5)} – ${endDate.slice(5)}`, startDate, endDate, status: 'active', winnerMemberIds: [], totalsByMember: {} }],
+        entries: [],
+        milestones: buildDefaultMilestones(targetValue),
+        rewardChanges: [],
+        disputes: [],
+        status: 'active',
+        createdByMemberId: viewer.id,
+        createdAt: new Date().toISOString(),
+      };
+      return {
+        next: { ...prev, challenges: [created, ...(prev.challenges || [])] },
+        ok: true,
+        message: `Created ${created.mode} "${created.title}".`,
+      };
+    }
+
+    case 'log_challenge_progress': {
+      const ch = (prev.challenges || []).find((c) => c.id === p.challengeId);
+      if (!ch) return { next: prev, ok: false, message: 'Challenge or goal not found.' };
+      const val = Number(p.value);
+      if (!Number.isFinite(val) || val <= 0) return { next: prev, ok: false, message: 'Enter a positive progress value.' };
+      const entry = {
+        id: generateId('ce'),
+        periodId: ch.currentPeriodId,
+        memberId: viewer.id,
+        value: val,
+        note: p.note ? String(p.note) : undefined,
+        verified: true,
+        verifiedByMemberIds: [],
+        createdAt: new Date().toISOString(),
+      };
+      return {
+        next: {
+          ...prev,
+          challenges: (prev.challenges || []).map((c) => {
+            if (c.id !== ch.id) return c;
+            const updated = { ...c, entries: [entry, ...c.entries] };
+            return { ...updated, milestones: computeMilestonesAfterProgress(updated) };
+          }),
+        },
+        ok: true,
+        message: `Logged ${val} ${ch.unit} on "${ch.title}".`,
+      };
     }
 
     case 'add_task': {
@@ -472,6 +636,30 @@ export function executeProposedAIAction(
       return { next, ok: true, message: 'Posted pickup request & synced to Calendar.' };
     }
 
+    case 'add_wishlist': {
+      const name = String(p.name || 'New Wish').trim();
+      return {
+        next: {
+          ...prev,
+          wishlist: [
+            {
+              id: generateId('wish'),
+              familyId: prev.family.id,
+              ownerMemberId: viewer.id,
+              name,
+              category: p.category || 'product',
+              priority: p.priority || 'medium',
+              visibility: 'shared',
+              createdAt: new Date().toISOString(),
+            },
+            ...(prev.wishlist || []),
+          ],
+        },
+        ok: true,
+        message: `Added "${name}" to your Wishlist.`,
+      };
+    }
+
     case 'delete_event': {
       const ev = prev.events.find((e) => e.id === p.id);
       if (!ev) return { next: prev, ok: false, message: 'Event no longer exists.' };
@@ -604,6 +792,47 @@ function inferTimetableType(text: string): TimetableSlot['type'] {
   return 'custom';
 }
 
+export function cleanEventTitleAndDescription(
+  rawText: string,
+  targetMember?: FamilyMember
+): { title: string; description?: string } {
+  const l = rawText.toLowerCase();
+  if (l.includes('dentist')) {
+    return { title: `Dentist Appointment${targetMember ? ` (${targetMember.name})` : ''}`, description: 'Scheduled dentist visit.' };
+  }
+  if (l.includes('family dinner') || /\bdinner\b/.test(l)) {
+    return { title: 'Family Dinner' };
+  }
+
+  let body = rawText
+    .trim()
+    .replace(/^(please\s+)?(create|add|schedule|remind(?:\s+me)?|book|plan|make|set\s+up|put)\s+/i, '')
+    .replace(/^(an?\s+|the\s+|my\s+)?(calendar\s+)?(event|appointment|meeting|reminder)\s*/i, '')
+    .replace(/^(for|to|about|called|named|titled|regarding)\s+/i, '')
+    .replace(/\s+(on\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)|next\s+\w+|this\s+\w+|tomorrow|today|at\s+\d.*|from\s+\d.*).*$/i, '')
+    .replace(/[.?]+$/, '')
+    .trim();
+
+  if (!body || body.length < 2) return { title: 'Event' };
+
+  // Convert gerund phrasing like "cleaning my bike" -> title "Clean bike", description "Clean the bike."
+  const gerundMatch = body.match(/^([a-z]{3,})ing\s+(my|our|the)?\s*(.+)$/i);
+  if (gerundMatch) {
+    const rawVerb = gerundMatch[1].toLowerCase();
+    const baseVerb = rawVerb.endsWith('n') && rawVerb.length > 4 && rawVerb[rawVerb.length - 2] === rawVerb[rawVerb.length - 1]
+      ? rawVerb.slice(0, -1)
+      : rawVerb === 'mak' || rawVerb === 'tak' || rawVerb === 'driv' || rawVerb === 'organiz' || rawVerb === 'prepar'
+      ? `${rawVerb}e`
+      : rawVerb;
+    const obj = gerundMatch[3].trim();
+    const title = `${baseVerb.charAt(0).toUpperCase() + baseVerb.slice(1)} ${obj}`;
+    return { title, description: `${baseVerb.charAt(0).toUpperCase() + baseVerb.slice(1)} the ${obj}.` };
+  }
+
+  const title = body.charAt(0).toUpperCase() + body.slice(1);
+  return { title };
+}
+
 export function runLocalAssistant(
   raw: string,
   ws: FamilyWorkspace,
@@ -619,6 +848,224 @@ export function runLocalAssistant(
   const canWriteFinance = canEditFinance(ws.family, viewer.role);
   const albumMap = new Map(ws.albums.map((a) => [a.id, a]));
   const mentioned = findMentionedMember(text, ws.members);
+
+  // 0. Smart Daily / Weekly Briefing ("Summarize my family today", "What is happening this week?")
+  if (/(summarize|briefing|overview|what(?:'s|\s+is)\s+happening|daily summary|weekly summary)/.test(l)) {
+    const isWeek = /week/.test(l);
+    const evList = ws.events.filter((e) => {
+      if (!isWeek) return eventOccursOnDate(e, today);
+      for (let i = 0; i < 7; i++) if (eventOccursOnDate(e, addDays(today, i))) return true;
+      return false;
+    }).filter((e) => getEventDisplayForViewer(e, viewer, ws.family).visible);
+    const pendingTasks = ws.tasks.filter((t) => !t.completed && (t.scope !== 'personal' || t.ownerMemberId === viewer.id));
+    const activeChallenges = (ws.challenges || []).filter((c) => c.status === 'active');
+    const upcomingTrips = (ws.trips || []).filter((t) => t.status !== 'completed');
+    const bdays = getUpcomingBirthdays(ws.members, today, 14);
+    const settlements = allowFinance ? computeSimplifiedSettlements(ws.expenses) : [];
+
+    const items: { label: string; value: string; hint?: string }[] = [
+      { label: isWeek ? 'Events (7 days)' : 'Events today', value: String(evList.length), hint: evList[0]?.title },
+      { label: 'Pending tasks', value: String(pendingTasks.length), hint: pendingTasks[0]?.title },
+      { label: 'Active challenges & goals', value: String(activeChallenges.length), hint: activeChallenges[0]?.title },
+      { label: 'Upcoming trips', value: String(upcomingTrips.length), hint: upcomingTrips[0]?.title },
+    ];
+    if (bdays.length) items.push({ label: 'Birthdays soon', value: String(bdays.length), hint: `${bdays[0].member.name} (${bdays[0].daysUntil}d)` });
+    if (settlements.length && allowFinance) items.push({ label: 'Open split settlements', value: String(settlements.length) });
+
+    return {
+      reply: `Here is your ${isWeek ? 'weekly' : 'daily'} briefing for ${ws.family.name} (${isFriendsWorkspace(ws.family) ? 'Friends' : 'Family'}):`,
+      dataCards: [{ title: `${ws.family.name} Briefing`, items }],
+      proposedActions: [],
+      source: 'local-engine',
+    };
+  }
+
+  // 0b. Challenges & Goals queries & creation via FamBee
+  if (/(challenge|goal|books?\s+this\s+year|step\s+challenge)/.test(l) || activeSection === 'challenges') {
+    if (/(create|start|add|set\s+up|new)\b/.test(l)) {
+      const isGoal = /\bgoal\b|books?\s+this\s+year|read\s+\d+/.test(l);
+      const isYearly = /year|annual/.test(l);
+      const isMonthly = /month/.test(l);
+      const isDaily = /daily|every\s+day/.test(l);
+      const duration: ChallengeOrGoal['duration'] = isYearly ? 'yearly' : isMonthly ? 'monthly' : isDaily ? 'daily' : 'weekly';
+      const numMatch = l.replace(/,/g, '').match(/(\d+)/);
+      const targetValue = numMatch ? Number(numMatch[1]) : 10000;
+      const category = /step/.test(l) ? 'steps' : /book|read/.test(l) ? 'reading' : /run/.test(l) ? 'running' : /sport|badminton/.test(l) ? 'sports' : /mark|math|exam/.test(l) ? 'academic' : 'custom';
+      const unit = /step/.test(l) ? 'steps' : /book/.test(l) ? 'books' : /km/.test(l) ? 'km' : 'points';
+      const title = category === 'steps'
+        ? `${duration.charAt(0).toUpperCase() + duration.slice(1)} ${targetValue.toLocaleString('en-IN')} Steps Challenge`
+        : category === 'reading'
+        ? `Read ${targetValue} Books (${duration})`
+        : text.replace(/^(please\s+)?(create|start|add|set\s+up)\s+(a|an)?\s*/i, '').trim() || 'New Challenge';
+      return {
+        reply: `I prepared a ${isGoal ? 'goal' : 'challenge'}: "${title}" (${duration}, target ${targetValue.toLocaleString('en-IN')} ${unit}). Confirm to create it.`,
+        dataCards: [],
+        proposedActions: [
+          {
+            id: generateId('act'),
+            type: 'add_challenge',
+            label: `Create ${isGoal ? 'Goal' : 'Challenge'}`,
+            summary: `${title} · ${duration} · ${targetValue.toLocaleString('en-IN')} ${unit}`,
+            payload: {
+              mode: isGoal ? 'goal' : 'challenge',
+              title,
+              category,
+              duration,
+              recurrence: duration,
+              startDate: today,
+              targetValue,
+              unit,
+              format: isGoal ? 'collaborative' : 'individual',
+              reminderDay: /sunday/.test(l) ? 'Sunday' : undefined,
+            },
+            status: 'pending',
+          },
+        ],
+        source: 'local-engine',
+      };
+    }
+
+    const list = ws.challenges || [];
+    return {
+      reply: list.length ? `Here are the challenges & goals in ${ws.family.name}:` : `No challenges or goals in ${ws.family.name} yet.`,
+      dataCards: list.length
+        ? [{
+            title: 'Challenges & Goals',
+            items: list.slice(0, 6).map((c) => {
+              if (c.format === 'collaborative') {
+                const comb = getCombinedGoalProgress(c);
+                return { label: c.title, value: `${comb.total}/${c.targetValue} ${c.unit} (${comb.percent}%)` };
+              }
+              const top = getChallengeLeaderboard(c)[0];
+              const leader = top ? ws.members.find((m) => m.id === top.memberId)?.name : undefined;
+              return { label: c.title, value: leader ? `Leader: ${leader} (${top.value})` : `${c.targetValue} ${c.unit}` };
+            }),
+          }]
+        : [],
+      proposedActions: [],
+      source: 'local-engine',
+    };
+  }
+
+  // 0c. Who owes whom?
+  if (/(who owes|split|settle|balances?)/.test(l)) {
+    if (!allowFinance) {
+      return { reply: 'Financial split information is restricted for your role.', dataCards: [], proposedActions: [], source: 'local-engine' };
+    }
+    const st = computeSimplifiedSettlements(ws.expenses);
+    return {
+      reply: st.length ? `Here are the pending split settlements in ${ws.family.name}:` : 'Everyone is all settled up!',
+      dataCards: st.length
+        ? [{
+            title: 'Who Owes Whom',
+            items: st.map((s) => ({
+              label: `${ws.members.find((m) => m.id === s.fromMemberId)?.name || 'Member'} → ${ws.members.find((m) => m.id === s.toMemberId)?.name || 'Member'}`,
+              value: formatCurrency(s.amount, sym),
+            })),
+          }]
+        : [],
+      proposedActions: [],
+      source: 'local-engine',
+    };
+  }
+
+  // 0d. Wishlist queries & additions (strictly respects secret reservations)
+  if (l.includes('wishlist') || activeSection === 'wishlist') {
+    if (/(add|put|save)\b/.test(l)) {
+      const itemName = text
+        .replace(/^(please\s+)?(add|put|save)\s+(a|an|the)?\s*/i, '')
+        .replace(/\s+(to|on|in)\s+(my|our|the)?\s*wishlist.*$/i, '')
+        .trim();
+      if (itemName.length >= 2) {
+        return {
+          reply: `I can add "${itemName}" to your Wishlist. Confirm below.`,
+          dataCards: [],
+          proposedActions: [{
+            id: generateId('act'),
+            type: 'add_wishlist',
+            label: `Add "${itemName}"`,
+            summary: `Shared wishlist item for ${viewer.name}`,
+            payload: { name: itemName, category: 'product', priority: 'medium' },
+            status: 'pending',
+          }],
+          source: 'local-engine',
+        };
+      }
+    }
+    const items = getVisibleWishlistItems(ws.wishlist || [], viewer);
+    const filtered = /unclaimed|available/.test(l)
+      ? items.filter((w) => !w.isOwnItem && !w.reservedByMemberId)
+      : items;
+    return {
+      reply: filtered.length ? `Here are ${filtered.length} visible wishlist item${filtered.length > 1 ? 's' : ''}:` : 'No matching wishlist items yet.',
+      dataCards: filtered.length ? [{
+        title: 'Wishlist',
+        items: filtered.slice(0, 6).map((w) => ({
+          label: w.name,
+          value: ws.members.find((m) => m.id === w.ownerMemberId)?.name || 'Member',
+          hint: w.isOwnItem ? 'Your wish' : w.reservedByMemberId ? 'Reserved (secret)' : 'Unclaimed',
+        })),
+      }] : [],
+      proposedActions: [],
+      source: 'local-engine',
+    };
+  }
+
+  // 0e. Family Digital Twin — Find common free time
+  if (/find.*time|everyone.*free|common.*free|when.*free/.test(l)) {
+    const targetDate = resolveDateFromText(text, today);
+    const slots = findCommonFreeSlots(ws, targetDate);
+    return {
+      reply: slots.length
+        ? `Based on authorized schedules, everyone is free during these windows on ${formatDateShort(targetDate, today)}:`
+        : `No common 1-hour free window found on ${formatDateShort(targetDate, today)}.`,
+      dataCards: slots.length ? [{
+        title: `Common Free Windows (${formatDateShort(targetDate, today)})`,
+        items: slots.slice(0, 6).map((s) => ({ label: s.label, value: 'Free' })),
+      }] : [],
+      proposedActions: [],
+      source: 'local-engine',
+    };
+  }
+
+  // 0f. "What did we decide?"
+  if (/what did we decide|what.*chose|what.*selected|what restaurant did/.test(l)) {
+    const matches = searchDecisions(ws, text);
+    return {
+      reply: matches.length ? 'Here is what I found in your authorized polls and board:' : 'No matching decisions found in polls or announcements.',
+      dataCards: matches.length ? [{ title: 'Decisions Found', items: matches.map((m) => ({ label: m.title, value: m.source, hint: m.detail })) }] : [],
+      proposedActions: [],
+      source: 'local-engine',
+    };
+  }
+
+  // 0g. Smart workload fairness suggestion
+  if (/busiest|workload|lightest|who should take|fair/.test(l)) {
+    const load = getWorkloadDistribution(ws, today);
+    return {
+      reply: `Current authorized workload overview (least busy first):`,
+      dataCards: [{
+        title: 'Workload Distribution',
+        items: load.map((row) => ({ label: row.name, value: `${row.pendingTasks} tasks · ${row.weeklyEvents} events` })),
+      }],
+      proposedActions: [],
+      source: 'local-engine',
+    };
+  }
+
+  // 0h. Upcoming exams query
+  if (/exam|assignment|academic/.test(l) || activeSection === 'education') {
+    const upcoming = [...ws.academics].filter((a) => !a.completed).sort((a, b) => a.date.localeCompare(b.date));
+    return {
+      reply: upcoming.length ? `There are ${upcoming.length} upcoming academic item${upcoming.length > 1 ? 's' : ''}:` : 'No pending exams or assignments.',
+      dataCards: upcoming.length ? [{
+        title: 'Education Tracker',
+        items: upcoming.slice(0, 6).map((a) => ({ label: a.title, value: formatDateShort(a.date, today), hint: a.subject })),
+      }] : [],
+      proposedActions: [],
+      source: 'local-engine',
+    };
+  }
 
   // 1. Delete commands (strictly confirmation-gated + RBAC)
   if (/^(delete|remove|cancel)\b/.test(l)) {
@@ -926,31 +1373,19 @@ export function runLocalAssistant(
     };
   }
 
-  // 9. Schedule calendar event (e.g., "Add a dentist appointment for Ravi on Friday at 5 PM")
-  if (/(schedule|remind|book|add|plan)\b.*(dinner|lunch|appointment|dentist|doctor|meeting|event|trip|visit|call|party)/.test(l) || (activeSection === 'calendar' && /(add|schedule|book|create)\b/.test(l))) {
+  // 9. Schedule calendar event (e.g., "Create an event for cleaning my bike next Sunday at 5 PM.")
+  if (
+    /(schedule|remind|book|add|plan|create)\b.*(dinner|lunch|appointment|dentist|doctor|meeting|event|trip|visit|call|party)/.test(l) ||
+    (activeSection === 'calendar' && /(add|schedule|book|create|plan)\b/.test(l))
+  ) {
     const date = resolveDateFromText(text, today);
     const startTime = range?.start || parseSingleTime(text) || '17:00';
     const endH = Math.min(23, Number(startTime.split(':')[0]) + 1);
     const endTime = range?.end || `${String(endH).padStart(2, '0')}:${startTime.split(':')[1]}`;
     const target = mentioned;
     const isMedical = /dentist|doctor|clinic|checkup|medical|appointment/.test(l);
-    const forActivity = text.match(/\bevent\s+(?:for|called|named|titled)\s+(.+?)(?:\s+(?:on|at|next|this|tomorrow|today|from)\b|[.?]|$)/i)?.[1]?.trim();
-    let title = l.includes('dentist')
-      ? `Dentist Appointment${target ? ` (${target.name})` : ''}`
-      : l.includes('dinner')
-      ? 'Family Dinner'
-      : l.includes('appointment')
-      ? `Appointment${target ? ` (${target.name})` : ''}`
-      : forActivity
-      ? forActivity
-      : l.includes('trip')
-      ? 'Family Trip'
-      : text
-          .replace(/^(add|schedule|remind|book|plan)\s+(an?\s+|the\s+)?(event\s+)?(for\s+)?/i, '')
-          .replace(/\s+(on|at|next|this|tomorrow|today|from)\b.*/i, '')
-          .replace(/[.?]+$/, '')
-          .trim() || 'Family Event';
-    title = title.charAt(0).toUpperCase() + title.slice(1);
+    const cleaned = cleanEventTitleAndDescription(text, target);
+    const title = cleaned.title;
 
     const conflicts = detectConflictsForDate(ws.events, ws.timetables, date).filter(
       (c) => c.time >= startTime && c.time < endTime
@@ -969,6 +1404,7 @@ export function runLocalAssistant(
           summary: `${formatDateShort(date, today)} · ${formatTime12h(startTime)} – ${formatTime12h(endTime)}`,
           payload: {
             title,
+            description: cleaned.description,
             date,
             startTime,
             endTime,
